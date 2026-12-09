@@ -7,7 +7,7 @@ no Node toolchain and no external services, so the loop is short.
 
 | Tool | Version | Needed for |
 | --- | --- | --- |
-| Go | 1.25 or newer | building and testing |
+| Go | 1.27 or newer | building and testing |
 | `make` | any | the task targets |
 | Docker (with Buildx) | recent | `make docker-build`, `make compose-up` |
 | `git` | any | version metadata comes from `git describe` |
