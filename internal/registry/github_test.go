@@ -20,7 +20,7 @@ func newGitHubTestClient(t *testing.T, reg, api *fakeRegistry, mutate ...func(*O
 	return newTestClient(t, reg, append([]func(*Options){func(o *Options) {
 		o.Auth = AuthConfig{Type: "bearer", Token: "pat-123"}
 		o.CatalogSource = "github"
-		o.GitHubAPI = api.URL()
+		o.CatalogAPI = api.URL()
 	}}, mutate...)...)
 }
 
@@ -294,7 +294,7 @@ func TestGitHubCatalogVerifiesTLSEvenWhenRegistryIsInsecure(t *testing.T) {
 		o.Insecure = true // for the registry only
 		o.Auth = AuthConfig{Type: "bearer", Token: "pat-123"}
 		o.CatalogSource = "github"
-		o.GitHubAPI = api.URL
+		o.CatalogAPI = api.URL
 	})
 	if _, err := c.Catalog(context.Background(), 100, ""); err == nil {
 		t.Fatal("Catalog trusted a self-signed GitHub API because the registry is insecure")

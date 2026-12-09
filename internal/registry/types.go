@@ -206,10 +206,11 @@ type Options struct {
 	// CatalogSource is where Catalog takes the repository list from: "" or
 	// "registry" for /v2/_catalog, "github" for the GitHub packages API.
 	CatalogSource string
-	// CatalogOwners limits a "github" catalog to these users and
-	// organizations. Empty means the token's user and all its organizations.
+	// CatalogOwners limits an API-backed catalog to these users and
+	// organizations. Empty means the credential's user and all its
+	// organizations.
 	CatalogOwners []string
-	// GitHubAPI is the GitHub REST API base, https://api.github.com when
-	// empty. Tests point it at a fake.
-	GitHubAPI string
+	// CatalogAPI is the base URL of the catalog source's API, the source's
+	// public endpoint when empty. Tests point it at a fake.
+	CatalogAPI string
 }
