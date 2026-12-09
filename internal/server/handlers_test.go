@@ -440,14 +440,61 @@ func TestCatalogUnreachableRegistryShowsABanner(t *testing.T) {
 
 	s, fakes := newTestServer(t, testConfigYAML)
 	fakes["local"].CatalogFn = func(context.Context, int, string) (*registry.CatalogPage, error) {
-		return nil, fmt.Errorf("dial tcp: %w", registry.ErrUnauthorized)
+		return nil, errors.New("dial tcp 192.0.2.1:443: connection refused")
 	}
 
 	rec := get(t, s, "/r/local")
 	assertStatus(t, rec, http.StatusOK)
 	html := body(t, rec)
 	assertContains(t, html, "Cannot reach this registry", "the catalog page")
-	assertContains(t, html, "The registry rejected the configured credentials.", "the catalog page")
+	assertContains(t, html, "connection refused", "the catalog page")
+}
+
+func TestCatalogUnauthorizedExplainsListing(t *testing.T) {
+	t.Parallel()
+
+	s, fakes := newTestServer(t, testConfigYAML)
+	fakes["local"].CatalogFn = func(context.Context, int, string) (*registry.CatalogPage, error) {
+		return nil, fmt.Errorf("registry: GET /v2/_catalog: 401: %w", registry.ErrUnauthorized)
+	}
+
+	html := body(t, get(t, s, "/r/local"))
+	assertContains(t, html, "Cannot list this registry", "the catalog page")
+	assertContains(t, html, catalogUnauthorized, "the catalog page")
+	if strings.Contains(html, "rejected the configured credentials") {
+		t.Error("a catalog 401 still blames the credentials, which are usually fine")
+	}
+
+	jump := body(t, get(t, s, "/x/jump/local?q=api"))
+	assertContains(t, jump, catalogUnauthorized, "the jump results")
+}
+
+func TestCatalogErrorMessage(t *testing.T) {
+	t.Parallel()
+
+	title, msg := catalogError(fmt.Errorf("wrapped: %w", registry.ErrUnauthorized), "registry")
+	if title != "Cannot list this registry" || msg != catalogUnauthorized {
+		t.Fatalf("catalogError(401) = %q, %q", title, msg)
+	}
+	title, msg = catalogError(errors.New("boom"), "registry")
+	if title != "Cannot reach this registry" || msg != "boom" {
+		t.Fatalf("catalogError(other) = %q, %q, want the generic title and friendlyError", title, msg)
+	}
+
+	// With the GitHub source a 401 IS about the token, and GitHub says why.
+	gh := fmt.Errorf("%w: %w", &registry.StatusError{Method: "GET", URL: "https://api.github.com/user/packages", StatusCode: 401, Message: "Bad credentials"}, registry.ErrUnauthorized)
+	title, msg = catalogError(gh, "github")
+	if title != "GitHub rejected the token" {
+		t.Errorf("catalogError(github 401) title = %q", title)
+	}
+	for _, want := range []string{"Bad credentials", "read:packages"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("catalogError(github 401) = %q, want it to mention %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, "some registries never allow listing") {
+		t.Errorf("catalogError(github 401) = %q: it must not suggest the token is fine", msg)
+	}
 }
 
 // --- fragments --------------------------------------------------------------

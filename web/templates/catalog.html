@@ -32,7 +32,7 @@
 
 <div class="catalog__main">
   {{if .Err}}
-    {{template "banner" dict "Kind" "error" "Title" "Cannot reach this registry" "Body" .Err}}
+    {{template "banner" dict "Kind" "error" "Title" .ErrTitle "Body" .Err}}
   {{end}}
 
   <div class="sheet">

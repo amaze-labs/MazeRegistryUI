@@ -534,6 +534,26 @@ Then work through:
   `log_level: debug` to see the token request and the scope being asked for.
 - **A GHCR PAT without `read:packages`**, or an expired one.
 
+### "Cannot list this registry"
+
+The catalog request was answered `401`, but that is a statement about listing,
+not necessarily about the credentials: Docker Hub refuses `/v2/_catalog` to
+everyone, and GitLab to anyone but an instance administrator, while the same
+credentials read every repository. Open a repository by URL
+(`/r/<id>/repo/<name>`) to tell the two apart — if it loads, the credentials are
+fine and the registry simply does not let them list.
+
+### "GitHub rejected the token"
+
+With `catalog.source: github` a `401` or `403` is about the token, and GitHub's
+own reason is shown in brackets: `Bad credentials` for an expired or revoked
+token, a missing `read:packages` scope, or an organization enforcing SAML SSO
+that the token is not authorized for (that organization alone is skipped and
+logged; the catalog only fails when nothing can be listed). A rate limit or a
+GitHub outage fails the refresh as a whole and the previous list keeps being
+served. Each refresh costs a few requests per organization, so on a token
+belonging to many organizations prefer a `cache_ttl` of several minutes.
+
 ### The catalog is empty, but images are definitely there
 
 - **The registry does not implement `/v2/_catalog`.** Docker Hub does not.

@@ -94,6 +94,7 @@ type catalogPage struct {
 	HasMore    bool
 	MoreURL    string
 	Err        string
+	ErrTitle   string
 }
 
 // maxChips caps the namespace chips; the rest are reachable through the filter.
@@ -151,7 +152,7 @@ func (s *Server) buildCatalog(r *http.Request, reg config.Registry, client regis
 	page := &catalogPage{Namespace: ns, Flat: qv.Get("view") == "flat", AllHref: base}
 	all, err := s.catalog.List(r.Context(), reg.ID, client, limit, reg.CacheTTL)
 	if err != nil {
-		page.Err = friendlyError(err)
+		page.ErrTitle, page.Err = catalogError(err, reg.Catalog.Source)
 		return page
 	}
 	page.Registry = len(all)
@@ -308,7 +309,7 @@ func (s *Server) handleJump(w http.ResponseWriter, r *http.Request) {
 	}
 	all, err := s.catalog.List(r.Context(), reg.ID, client, s.cfg.UI.CatalogPageSize, reg.CacheTTL)
 	if err != nil {
-		res.Err = friendlyError(err)
+		_, res.Err = catalogError(err, reg.Catalog.Source)
 		s.renderPartial(w, r, "jump_results", res)
 		return
 	}
@@ -975,6 +976,30 @@ func (s *Server) theme(r *http.Request) string {
 		return "dark"
 	}
 	return s.cfg.UI.Theme
+}
+
+// catalogUnauthorized explains a 401 on the catalog. It is usually not the
+// credentials: Docker Hub and GitLab refuse to list repositories to anyone
+// but an administrator, while the same credentials read every repository.
+const catalogUnauthorized = "The registry refused to list its repositories with the configured credentials; " +
+	"some registries never allow listing. Repository and image pages still work by URL."
+
+// catalogError is the banner title and message for a failed catalog listing.
+// With the GitHub source a 401 or 403 is about the token — expired, revoked,
+// or missing a scope — so it says so, with GitHub's own explanation.
+func catalogError(err error, source string) (title, msg string) {
+	if !errors.Is(err, registry.ErrUnauthorized) {
+		return "Cannot reach this registry", friendlyError(err)
+	}
+	if source != registry.CatalogSourceGitHub {
+		return "Cannot list this registry", catalogUnauthorized
+	}
+	msg = "GitHub rejected the configured token"
+	var status *registry.StatusError
+	if errors.As(err, &status) && status.Message != "" {
+		msg += " (" + status.Message + ")"
+	}
+	return "GitHub rejected the token", msg + ". Check that it is valid and has read:packages, plus read:org to list organizations."
 }
 
 // friendlyError turns a client error into something an operator can act on,
