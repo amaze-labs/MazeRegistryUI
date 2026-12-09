@@ -76,7 +76,7 @@ Presentation settings. Nothing here affects what the server is allowed to do.
 | --- | --- | --- | --- |
 | `title` | string | `MazeRegistryUI` | Name in the header and in `<title>`. Useful to distinguish staging from production at a glance. |
 | `theme` | string | `auto` | Initial theme: `auto`, `dark` or `light`. `auto` follows the visitor's system preference. A visitor's own choice is stored in the `mrui_theme` cookie and always wins. |
-| `catalog_page_size` | int | `50` | Repositories rendered per page of a flat catalog list, and the page size used when walking the registry catalog. It also decides the grouped overview: up to this many repositories every namespace group opens with its rows; beyond it, groups start closed and load their rows when opened. |
+| `catalog_page_size` | int | `50` | Repositories rendered per page of a flat catalog list. The registry catalog itself is walked 1,000 entries per request; this value is the fallback for a registry that refuses pages that large. It also decides the grouped overview: up to this many repositories every namespace group opens with its rows; beyond it, groups start closed and load their rows when opened. |
 | `tag_page_size` | int | `50` | Tags requested per page on a repository view. |
 | `default_registry` | string | first entry's `id` | The registry selected on first visit and by `/`. Must match a configured `id`. |
 | `show_pull_command` | bool | `false` | Render a copyable `docker pull …` line on the image view. |
@@ -607,9 +607,13 @@ than were requested is taken as proof that `n` was ignored, and no next page is
 requested. Getting back exactly a full page with no `Link` header is treated as
 "there is probably more", using the last item as the cursor — a registry that
 returns exactly `n` items and nothing further will cost one extra, empty
-request per listing. If a registry paginates in a way the client cannot follow,
-lower `catalog_page_size` and `tag_page_size` so a page fits comfortably inside
-one response.
+request per listing. If a registry paginates tags in a way the client cannot
+follow, lower `tag_page_size` so a page fits comfortably inside one response.
+The catalog is requested 1,000 entries at a time. A registry that answers that
+with `400` (a Distribution whose `catalog.maxentries` is lower, for instance)
+is walked again at `catalog_page_size`; one that returns a shorter page without
+a `Link` header gets one more request after its last item, so a page cap is not
+mistaken for the end of the catalog.
 
 ### Everything is slow
 

@@ -150,7 +150,7 @@ func (s *Server) buildCatalog(r *http.Request, reg config.Registry, client regis
 	base := joinPath(bp, "/r/"+reg.ID)
 
 	page := &catalogPage{Namespace: ns, Flat: qv.Get("view") == "flat", AllHref: base}
-	all, err := s.catalog.List(r.Context(), reg.ID, client, limit, reg.CacheTTL)
+	all, err := s.catalog.List(r.Context(), reg.ID, client, s.cfg.UI.CatalogPageSize, reg.CacheTTL)
 	if err != nil {
 		page.ErrTitle, page.Err = catalogError(err, reg.Catalog.Source)
 		return page

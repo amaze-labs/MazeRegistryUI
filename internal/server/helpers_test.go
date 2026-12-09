@@ -55,13 +55,18 @@ func (f *fakeClient) Ping(ctx context.Context) error {
 }
 
 func (f *fakeClient) Catalog(ctx context.Context, n int, last string) (*registry.CatalogPage, error) {
-	f.mu.Lock()
-	f.CatalogCalls++
-	f.mu.Unlock()
+	if last == "" { // a walk starts with the first page; later ones are part of it
+		f.mu.Lock()
+		f.CatalogCalls++
+		f.mu.Unlock()
+	}
 	if f.CatalogFn != nil {
 		return f.CatalogFn(ctx, n, last)
 	}
 	page := &registry.CatalogPage{}
+	if last != "" {
+		return page, nil // one page, like a registry that has nothing after it
+	}
 	for _, name := range f.Repos {
 		page.Repositories = append(page.Repositories, registry.Repository{Name: name})
 	}

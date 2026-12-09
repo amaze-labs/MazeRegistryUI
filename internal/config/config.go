@@ -49,7 +49,9 @@ type UI struct {
 	Title string `yaml:"title"`
 	// Theme is the initial theme: auto, dark or light. Visitors can override it.
 	Theme string `yaml:"theme"`
-	// CatalogPageSize and TagPageSize bound how much is requested per page.
+	// CatalogPageSize and TagPageSize bound how much is shown and requested
+	// per page. The catalog index is walked in larger pages and falls back to
+	// CatalogPageSize only when a registry refuses those.
 	CatalogPageSize int `yaml:"catalog_page_size"`
 	TagPageSize     int `yaml:"tag_page_size"`
 	// DefaultRegistry is the id selected on first visit. Defaults to the first.

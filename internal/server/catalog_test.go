@@ -269,7 +269,10 @@ func TestCatalogCacheCollapsesConcurrentLoads(t *testing.T) {
 	calls := 0
 
 	f := newFakeClient()
-	f.CatalogFn = func(context.Context, int, string) (*registry.CatalogPage, error) {
+	f.CatalogFn = func(_ context.Context, _ int, last string) (*registry.CatalogPage, error) {
+		if last != "" {
+			return &registry.CatalogPage{}, nil // nothing after the first page
+		}
 		mu.Lock()
 		calls++
 		mu.Unlock()
@@ -508,5 +511,75 @@ func TestAccessLogRecordsTheStatus(t *testing.T) {
 	get(t, s, "/static/app.css")
 	if buf.Len() != 0 {
 		t.Errorf("a static asset produced an access log line: %s", buf.String())
+	}
+}
+
+// A registry that serves fewer entries than asked and no Link header looks
+// exactly like one that has run out. One more request after the last item
+// tells the two apart.
+func TestWalkCatalogProbesAShortPageWithoutCursor(t *testing.T) {
+	t.Parallel()
+
+	pages := map[string][]string{"": {"a", "b"}, "b": {"c", "d"}, "d": nil}
+	f := newFakeClient()
+	f.CatalogFn = func(_ context.Context, _ int, last string) (*registry.CatalogPage, error) {
+		names, ok := pages[last]
+		if !ok {
+			return nil, fmt.Errorf("unexpected cursor %q", last)
+		}
+		page := &registry.CatalogPage{}
+		for _, n := range names {
+			page.Repositories = append(page.Repositories, registry.Repository{Name: n})
+		}
+		return page, nil // capped at two, never a cursor
+	}
+
+	got, err := walkCatalog(context.Background(), f, 10)
+	if err != nil {
+		t.Fatalf("walkCatalog failed: %v", err)
+	}
+	if strings.Join(got, ",") != "a,b,c,d" {
+		t.Fatalf("walkCatalog = %v, want a,b,c,d: a short page without a cursor was taken for the end", got)
+	}
+}
+
+func TestWalkCatalogStopsWhenTheProbeIgnoresTheCursor(t *testing.T) {
+	t.Parallel()
+
+	var calls int
+	f := newFakeClient()
+	f.CatalogFn = func(context.Context, int, string) (*registry.CatalogPage, error) {
+		calls++
+		return &registry.CatalogPage{Repositories: []registry.Repository{{Name: "a"}, {Name: "b"}}}, nil
+	}
+
+	got, err := walkCatalog(context.Background(), f, 10)
+	if err != nil {
+		t.Fatalf("walkCatalog failed: %v", err)
+	}
+	if strings.Join(got, ",") != "a,b" || calls != 2 {
+		t.Fatalf("walkCatalog = %v after %d calls, want a,b after 2 (one probe, answer ignored)", got, calls)
+	}
+}
+
+func TestCatalogListFallsBackWhenThePageSizeIsRejected(t *testing.T) {
+	t.Parallel()
+
+	var sizes []int
+	f := newFakeClient()
+	f.CatalogFn = func(_ context.Context, n int, _ string) (*registry.CatalogPage, error) {
+		sizes = append(sizes, n)
+		if n > 50 { // a Distribution with catalog.maxentries: 50
+			return nil, &registry.StatusError{Method: "GET", URL: "/v2/_catalog", StatusCode: 400, Code: "PAGINATION_NUMBER_INVALID"}
+		}
+		return &registry.CatalogPage{Repositories: []registry.Repository{{Name: "team/api"}}}, nil
+	}
+
+	got, err := newCatalogCache().List(context.Background(), "local", f, 50, time.Minute)
+	if err != nil {
+		t.Fatalf("List failed: %v (a rejected page size must fall back to ui.catalog_page_size)", err)
+	}
+	if len(got) != 1 || sizes[0] != catalogWalkPageSize || sizes[1] != 50 {
+		t.Fatalf("List = %v with page sizes %v, want team/api asked at %d then 50", got, sizes, catalogWalkPageSize)
 	}
 }

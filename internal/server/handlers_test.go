@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1321,5 +1322,33 @@ func TestNewRejectsABadRegistryURL(t *testing.T) {
 	cfg.Registries[0].URL = "ftp://nope"
 	if _, err := New(cfg, nil); err == nil {
 		t.Fatal("server.New accepted a registry URL the client rejects")
+	}
+}
+
+func TestCatalogWalksWithLargePages(t *testing.T) {
+	t.Parallel()
+
+	s, fakes := newTestServer(t, testConfigYAML) // catalog_page_size: 3
+	var mu sync.Mutex
+	var sizes []int
+	fakes["local"].CatalogFn = func(_ context.Context, n int, _ string) (*registry.CatalogPage, error) {
+		mu.Lock()
+		sizes = append(sizes, n)
+		mu.Unlock()
+		return &registry.CatalogPage{Repositories: []registry.Repository{{Name: "team/api"}}}, nil
+	}
+
+	get(t, s, "/r/local")
+	get(t, s, "/x/jump/local?q=api")
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sizes) == 0 {
+		t.Fatal("the catalog was never listed")
+	}
+	for _, n := range sizes {
+		if n != catalogWalkPageSize {
+			t.Fatalf("catalog walked with page size %d, want %d: the UI page size would multiply the requests", n, catalogWalkPageSize)
+		}
 	}
 }

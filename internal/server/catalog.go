@@ -4,6 +4,8 @@ package server
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -16,6 +18,11 @@ import (
 // Registries bigger than this are still browsable; the listing is simply
 // truncated, which is preferable to an unbounded allocation.
 const maxCatalogEntries = 50000
+
+// catalogWalkPageSize is the page size used to build the index: the largest
+// the client asks for. The index is in memory either way, and the UI page
+// size (50 by default) would turn a large catalog into a thousand requests.
+const catalogWalkPageSize = 1000
 
 // catalogCache holds the full repository list per registry so filtering and
 // pagination happen in memory. The Distribution API has no search endpoint, so
@@ -53,6 +60,8 @@ func (c *catalogCache) entry(id string) *catalogEntry {
 }
 
 // List returns the cached repository list, refreshing it when older than ttl.
+// The catalog is walked catalogWalkPageSize entries at a time; pageSize is the
+// fallback for a registry that refuses pages that large.
 func (c *catalogCache) List(ctx context.Context, id string, client registry.Client, pageSize int, ttl time.Duration) ([]string, error) {
 	e := c.entry(id)
 	e.load.Lock()
@@ -62,7 +71,13 @@ func (c *catalogCache) List(ctx context.Context, id string, client registry.Clie
 		return e.repos, e.err
 	}
 
-	repos, err := walkCatalog(ctx, client, pageSize)
+	repos, err := walkCatalog(ctx, client, catalogWalkPageSize)
+	if pageSizeRejected(err) && pageSize < catalogWalkPageSize {
+		// A Distribution whose catalog.maxentries is below the walk size
+		// answers 400 rather than clamping; the configured UI page size is
+		// the operator's way to fit under it.
+		repos, err = walkCatalog(ctx, client, pageSize)
+	}
 	if err != nil {
 		// Serve a stale list rather than an error page when we have one: a
 		// momentarily unreachable registry should not blank the screen.
@@ -128,30 +143,56 @@ func (c *catalogCache) Invalidate(id string) {
 }
 
 // walkCatalog follows the pagination cursor to the end of the catalog.
+//
+// A short page without a cursor is the end for a registry that follows the
+// spec, but a registry that serves fewer entries than asked and sends no Link
+// header looks exactly the same. So such a page is followed by one more
+// request after its last item: an empty answer settles it, and so does an
+// error or an answer that ignored the cursor (it starts with a name already
+// collected) — the walk then ends where it would have ended anyway.
 func walkCatalog(ctx context.Context, client registry.Client, pageSize int) ([]string, error) {
 	if pageSize <= 0 {
 		pageSize = 100
 	}
 	var (
-		all  []string
-		last string
+		all     []string
+		seen    = make(map[string]bool)
+		last    string
+		probing bool
 	)
 	for {
 		page, err := client.Catalog(ctx, pageSize, last)
 		if err != nil {
+			if probing {
+				return all, nil
+			}
 			return nil, err
 		}
+		if probing && (len(page.Repositories) == 0 || seen[page.Repositories[0].Name]) {
+			return all, nil
+		}
 		for _, r := range page.Repositories {
+			seen[r.Name] = true
 			all = append(all, r.Name)
 			if len(all) >= maxCatalogEntries {
 				return all, nil
 			}
 		}
-		if page.NextLast == "" || page.NextLast == last {
+		switch {
+		case page.NextLast != "" && page.NextLast != last:
+			last, probing = page.NextLast, false
+		case page.NextLast == "" && len(page.Repositories) > 0 && len(page.Repositories) < pageSize:
+			last, probing = page.Repositories[len(page.Repositories)-1].Name, true
+		default:
 			return all, nil
 		}
-		last = page.NextLast
 	}
+}
+
+// pageSizeRejected reports a registry refusing the requested page size.
+func pageSizeRejected(err error) bool {
+	var status *registry.StatusError
+	return errors.As(err, &status) && status.StatusCode == http.StatusBadRequest
 }
 
 // filterRepos narrows the list to those containing every whitespace-separated
