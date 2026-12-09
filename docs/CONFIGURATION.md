@@ -550,8 +550,9 @@ own reason is shown in brackets: `Bad credentials` for an expired or revoked
 token, a missing `read:packages` scope, or an organization enforcing SAML SSO
 that the token is not authorized for (that organization alone is skipped and
 logged; the catalog only fails when nothing can be listed). A rate limit or a
-GitHub outage fails the refresh as a whole and the previous list keeps being
-served. Each refresh costs a few requests per organization, so on a token
+GitHub outage fails the refresh as a whole: the previous list keeps being
+served, a warning is logged, and the next attempt waits 30 seconds (or
+`cache_ttl`, if shorter) instead of following every page view. Each refresh costs a few requests per organization, so on a token
 belonging to many organizations prefer a `cache_ttl` of several minutes.
 
 ### The catalog is empty, but images are definitely there
@@ -566,8 +567,10 @@ belonging to many organizations prefer a `cache_ttl` of several minutes.
   returns only projects the account has access to; a token scoped to a single
   repository yields an empty catalog.
 - **A cached failure.** The catalog index is refreshed on `cache_ttl` and a
-  stale list is preferred over an error page, so a registry that recovered may
-  take up to `cache_ttl` to look right. Restarting the process clears it.
+  stale list is preferred over an error page: a failed refresh logs a warning
+  and is retried after 30 seconds (or `cache_ttl`, if shorter), so a registry
+  that recovered may take that long to look right. A failure with no previous
+  list is kept for `cache_ttl`. Restarting the process clears both.
 - **A very large registry.** The in-memory index stops at 50,000 repositories;
   beyond that the listing is truncated rather than growing without bound.
 

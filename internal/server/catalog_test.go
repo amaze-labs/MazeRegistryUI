@@ -139,7 +139,7 @@ func TestCatalogCacheSortsAndCaches(t *testing.T) {
 
 	f := newFakeClient()
 	f.Repos = []string{"z", "a", "m"}
-	c := newCatalogCache()
+	c := newCatalogCache(nil)
 
 	got, err := c.List(context.Background(), "local", f, 10, time.Minute)
 	if err != nil {
@@ -162,7 +162,7 @@ func TestCatalogCacheRefreshesAfterTheTTL(t *testing.T) {
 
 	f := newFakeClient()
 	f.Repos = []string{"a"}
-	c := newCatalogCache()
+	c := newCatalogCache(nil)
 	ctx := context.Background()
 
 	if _, err := c.List(ctx, "local", f, 10, 0); err != nil {
@@ -182,7 +182,7 @@ func TestCatalogCacheServesStaleOnFailure(t *testing.T) {
 
 	f := newFakeClient()
 	f.Repos = []string{"a", "b"}
-	c := newCatalogCache()
+	c := newCatalogCache(nil)
 	ctx := context.Background()
 
 	if _, err := c.List(ctx, "local", f, 10, time.Minute); err != nil {
@@ -201,6 +201,116 @@ func TestCatalogCacheServesStaleOnFailure(t *testing.T) {
 	}
 }
 
+// failAfterWarmUp fills c for "local" from f, then makes f fail and moves the
+// clock past ttl, so the next List is a refresh that falls back to the stale
+// list. It returns the clock, for the test to move on.
+func failAfterWarmUp(t *testing.T, c *catalogCache, f *fakeClient, ttl time.Duration) *time.Time {
+	t.Helper()
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return clock }
+
+	f.Repos = []string{"a", "b"}
+	if _, err := c.List(context.Background(), "local", f, 10, ttl); err != nil {
+		t.Fatalf("the warm-up List failed: %v", err)
+	}
+	f.CatalogFn = func(context.Context, int, string) (*registry.CatalogPage, error) {
+		return nil, errors.New("registry unreachable")
+	}
+	clock = clock.Add(ttl + time.Second)
+	return &clock
+}
+
+func TestCatalogCacheBacksOffAfterAFailedRefresh(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		ttl     time.Duration
+		backOff time.Duration
+	}{
+		{"long ttl waits the back-off", time.Hour, catalogRetryBackoff},
+		{"short ttl waits the ttl", 10 * time.Second, 10 * time.Second},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeClient()
+			c := newCatalogCache(nil)
+			clock := failAfterWarmUp(t, c, f, tc.ttl)
+			ctx := context.Background()
+
+			for range 3 {
+				got, err := c.List(ctx, "local", f, 10, tc.ttl)
+				if err != nil || len(got) != 2 {
+					t.Fatalf("List = %v, %v, want the stale list", got, err)
+				}
+			}
+			if f.CatalogCalls != 2 {
+				t.Fatalf("the catalog was walked %d times, want 2: the warm-up and one failed refresh", f.CatalogCalls)
+			}
+
+			*clock = clock.Add(tc.backOff - 2*time.Second)
+			if _, err := c.List(ctx, "local", f, 10, tc.ttl); err != nil {
+				t.Fatalf("List failed: %v", err)
+			}
+			if f.CatalogCalls != 2 {
+				t.Fatalf("the catalog was walked %d times before the back-off passed, want 2", f.CatalogCalls)
+			}
+
+			*clock = clock.Add(2 * time.Second)
+			f.CatalogFn = nil
+			f.Repos = []string{"a", "b", "c"}
+			got, err := c.List(ctx, "local", f, 10, tc.ttl)
+			if err != nil || len(got) != 3 {
+				t.Fatalf("List = %v, %v, want the refreshed list once the back-off passed", got, err)
+			}
+			if f.CatalogCalls != 3 {
+				t.Fatalf("the catalog was walked %d times, want 3", f.CatalogCalls)
+			}
+		})
+	}
+}
+
+func TestCatalogCacheInvalidateSkipsTheBackOff(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeClient()
+	c := newCatalogCache(nil)
+	failAfterWarmUp(t, c, f, time.Minute)
+	ctx := context.Background()
+
+	if _, err := c.List(ctx, "local", f, 10, time.Minute); err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	c.Invalidate("local")
+	if _, err := c.List(ctx, "local", f, 10, time.Minute); err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	if f.CatalogCalls != 3 {
+		t.Fatalf("the catalog was walked %d times, want 3: an invalidation refreshes at once", f.CatalogCalls)
+	}
+}
+
+func TestCatalogCacheLogsAFailedRefresh(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	f := newFakeClient()
+	c := newCatalogCache(slog.New(slog.NewTextHandler(&buf, nil)))
+	failAfterWarmUp(t, c, f, time.Minute)
+
+	if _, err := c.List(context.Background(), "local", f, 10, time.Minute); err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{"level=WARN", "registry=local", "registry unreachable", "retry_in=30s"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q does not contain %q", out, want)
+		}
+	}
+}
+
 func TestCatalogCacheReportsFailureWithNothingCached(t *testing.T) {
 	t.Parallel()
 
@@ -208,7 +318,7 @@ func TestCatalogCacheReportsFailureWithNothingCached(t *testing.T) {
 	f.CatalogFn = func(context.Context, int, string) (*registry.CatalogPage, error) {
 		return nil, errors.New("registry unreachable")
 	}
-	c := newCatalogCache()
+	c := newCatalogCache(nil)
 	if _, err := c.List(context.Background(), "local", f, 10, time.Minute); err == nil {
 		t.Fatal("List succeeded with nothing cached and an unreachable registry")
 	}
@@ -219,7 +329,7 @@ func TestCatalogCacheInvalidate(t *testing.T) {
 
 	f := newFakeClient()
 	f.Repos = []string{"a"}
-	c := newCatalogCache()
+	c := newCatalogCache(nil)
 	ctx := context.Background()
 
 	if _, err := c.List(ctx, "local", f, 10, time.Minute); err != nil {
@@ -240,7 +350,7 @@ func TestCatalogCacheKeepsRegistriesApart(t *testing.T) {
 	a, b := newFakeClient(), newFakeClient()
 	a.Repos = []string{"from-a"}
 	b.Repos = []string{"from-b"}
-	c := newCatalogCache()
+	c := newCatalogCache(nil)
 	ctx := context.Background()
 
 	gotA, err := c.List(ctx, "a", a, 10, time.Minute)
@@ -281,7 +391,7 @@ func TestCatalogCacheCollapsesConcurrentLoads(t *testing.T) {
 		return &registry.CatalogPage{Repositories: []registry.Repository{{Name: "a"}}}, nil
 	}
 
-	c := newCatalogCache()
+	c := newCatalogCache(nil)
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
@@ -575,7 +685,7 @@ func TestCatalogListFallsBackWhenThePageSizeIsRejected(t *testing.T) {
 		return &registry.CatalogPage{Repositories: []registry.Repository{{Name: "team/api"}}}, nil
 	}
 
-	got, err := newCatalogCache().List(context.Background(), "local", f, 50, time.Minute)
+	got, err := newCatalogCache(nil).List(context.Background(), "local", f, 50, time.Minute)
 	if err != nil {
 		t.Fatalf("List failed: %v (a rejected page size must fall back to ui.catalog_page_size)", err)
 	}

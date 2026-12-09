@@ -125,7 +125,7 @@ func TestTintsAreDistinctAndStable(t *testing.T) {
 	}
 
 	// Before a catalog is known, the hash stands in, and it is stable.
-	c := newCatalogCache()
+	c := newCatalogCache(nil)
 	if a, b := c.Tint("reg", "team"), c.Tint("reg", "team"); a != b || !strings.HasPrefix(a, "t") {
 		t.Errorf("fallback tint = %q then %q, want the same t<n>", a, b)
 	}

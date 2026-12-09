@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -24,12 +25,20 @@ const maxCatalogEntries = 50000
 // size (50 by default) would turn a large catalog into a thousand requests.
 const catalogWalkPageSize = 1000
 
+// catalogRetryBackoff is the longest a failed refresh waits before the next
+// one, while the previous list is served. Without it every page view would
+// walk an upstream that is down or rate-limiting us; with it a transient
+// failure still recovers quickly. A cache_ttl shorter than this wins.
+const catalogRetryBackoff = 30 * time.Second
+
 // catalogCache holds the full repository list per registry so filtering and
 // pagination happen in memory. The Distribution API has no search endpoint, so
 // the alternative is re-walking every catalog page on each keystroke.
 type catalogCache struct {
 	mu      sync.Mutex
 	entries map[string]*catalogEntry
+	log     *slog.Logger
+	now     func() time.Time // the clock, replaced by tests
 }
 
 type catalogEntry struct {
@@ -38,14 +47,21 @@ type catalogEntry struct {
 	repos []string
 	at    time.Time
 	err   error
+	// retryAt holds off the next refresh after one failed and the stale list
+	// was served instead; zero when the last refresh succeeded.
+	retryAt time.Time
 	// tints maps each namespace to its palette slot. Guarded by
 	// catalogCache.mu rather than load, so a page can read a colour while a
 	// refresh is walking the catalog.
 	tints map[string]string
 }
 
-func newCatalogCache() *catalogCache {
-	return &catalogCache{entries: make(map[string]*catalogEntry)}
+// newCatalogCache returns an empty cache; a nil log discards its warnings.
+func newCatalogCache(log *slog.Logger) *catalogCache {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &catalogCache{entries: make(map[string]*catalogEntry), log: log, now: time.Now}
 }
 
 func (c *catalogCache) entry(id string) *catalogEntry {
@@ -67,8 +83,12 @@ func (c *catalogCache) List(ctx context.Context, id string, client registry.Clie
 	e.load.Lock()
 	defer e.load.Unlock()
 
-	if !e.at.IsZero() && time.Since(e.at) < ttl {
+	now := c.now()
+	if !e.at.IsZero() && now.Sub(e.at) < ttl {
 		return e.repos, e.err
+	}
+	if e.repos != nil && now.Before(e.retryAt) {
+		return e.repos, nil
 	}
 
 	repos, err := walkCatalog(ctx, client, catalogWalkPageSize)
@@ -78,18 +98,25 @@ func (c *catalogCache) List(ctx context.Context, id string, client registry.Clie
 		// the operator's way to fit under it.
 		repos, err = walkCatalog(ctx, client, pageSize)
 	}
+	// Stamp the result when the walk ends: a slow walk must not eat into the
+	// TTL or the back-off it starts.
+	now = c.now()
 	if err != nil {
 		// Serve a stale list rather than an error page when we have one: a
 		// momentarily unreachable registry should not blank the screen.
 		if e.repos != nil {
+			wait := min(ttl, catalogRetryBackoff)
+			e.retryAt = now.Add(wait)
+			c.log.Warn("catalog refresh failed, serving the previous list",
+				"registry", id, "err", err, "retry_in", wait)
 			return e.repos, nil
 		}
-		e.at, e.err, e.repos = time.Now(), err, nil
+		e.at, e.err, e.repos = now, err, nil
 		return nil, err
 	}
 
 	sort.Strings(repos)
-	e.repos, e.err, e.at = repos, nil, time.Now()
+	e.repos, e.err, e.at, e.retryAt = repos, nil, now, time.Time{}
 	tints := assignTints(repos)
 	c.mu.Lock()
 	e.tints = tints
@@ -139,7 +166,7 @@ func (c *catalogCache) Invalidate(id string) {
 	e := c.entry(id)
 	e.load.Lock()
 	defer e.load.Unlock()
-	e.at = time.Time{}
+	e.at, e.retryAt = time.Time{}, time.Time{}
 }
 
 // walkCatalog follows the pagination cursor to the end of the catalog.

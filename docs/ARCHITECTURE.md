@@ -150,7 +150,9 @@ Two behaviours worth knowing when changing this:
 
 - **A stale list beats an error page.** If a refresh fails but a previous list
   exists, the previous list is served. A registry blipping for thirty seconds
-  should not blank the screen.
+  should not blank the screen. The failure is logged as a warning and the next
+  refresh waits `min(cache_ttl, 30s)` (`catalogRetryBackoff`), so a registry
+  that is down or rate-limiting the UI is not walked again on every page view.
 - **`load sync.Mutex` per entry** means a burst of concurrent requests to a
   cold registry triggers one catalog walk, not one per request.
 - The index stops at 50,000 repositories. Larger registries are still

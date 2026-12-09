@@ -90,7 +90,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 		clients: clients,
 		sem:     sem,
 		tmpl:    tmpl,
-		catalog: newCatalogCache(),
+		catalog: newCatalogCache(log),
 		health:  newHealthCache(),
 		asset:   assetToken(),
 		csrf:    randomToken(),
