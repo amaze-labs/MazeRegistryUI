@@ -53,7 +53,7 @@ func apiStatus(resp *http.Response, rawURL string) error {
 	}
 	_ = json.Unmarshal(body, &doc)
 	status := &StatusError{
-		Method:     http.MethodGet,
+		Method:     requestMethod(resp),
 		URL:        sanitiseURL(rawURL),
 		StatusCode: resp.StatusCode,
 		Message:    strings.TrimSpace(doc.Message),
@@ -71,6 +71,13 @@ func apiStatus(resp *http.Response, rawURL string) error {
 	default:
 		return status
 	}
+}
+
+func requestMethod(resp *http.Response) string {
+	if resp.Request != nil {
+		return resp.Request.Method
+	}
+	return http.MethodGet
 }
 
 // apiNext resolves a pagination link against the API base and returns it

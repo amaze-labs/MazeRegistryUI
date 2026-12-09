@@ -991,15 +991,26 @@ func catalogError(err error, source string) (title, msg string) {
 	if !errors.Is(err, registry.ErrUnauthorized) {
 		return "Cannot reach this registry", friendlyError(err)
 	}
-	if source != registry.CatalogSourceGitHub {
-		return "Cannot list this registry", catalogUnauthorized
-	}
-	msg = "GitHub rejected the configured token"
+	// With an API source a 401 IS about the credential, and the API says why.
+	reason := ""
 	var status *registry.StatusError
 	if errors.As(err, &status) && status.Message != "" {
-		msg += " (" + status.Message + ")"
+		reason = " (" + status.Message + ")"
 	}
-	return "GitHub rejected the token", msg + ". Check that it is valid and has read:packages, plus read:org to list organizations."
+	switch source {
+	case registry.CatalogSourceGitHub:
+		return "GitHub rejected the token", "GitHub rejected the configured token" + reason +
+			". Check that it is valid and has read:packages, plus read:org to list organizations."
+	case registry.CatalogSourceDockerHub:
+		if status == nil || !strings.HasSuffix(status.URL, "/v2/auth/token") {
+			return "Docker Hub refused the listing", "Docker Hub refused to list the configured namespaces" + reason +
+				". Repository and image pages still work by URL."
+		}
+		return "Docker Hub rejected the credentials", "Docker Hub rejected the configured username and personal access token" + reason +
+			". Check that the token is valid and not expired, and that the username is the token's owner."
+	default:
+		return "Cannot list this registry", catalogUnauthorized
+	}
 }
 
 // friendlyError turns a client error into something an operator can act on,

@@ -204,7 +204,8 @@ type Options struct {
 	UserAgent     string
 	DeleteEnabled bool
 	// CatalogSource is where Catalog takes the repository list from: "" or
-	// "registry" for /v2/_catalog, "github" for the GitHub packages API.
+	// "registry" for /v2/_catalog, "github" for the GitHub packages API,
+	// "dockerhub" for the Docker Hub API.
 	CatalogSource string
 	// CatalogOwners limits an API-backed catalog to these users and
 	// organizations. Empty means the credential's user and all its

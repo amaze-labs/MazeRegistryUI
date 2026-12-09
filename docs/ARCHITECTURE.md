@@ -170,6 +170,16 @@ while it stays on the API host, validates every login before it reaches a URL
 and every `owner/name` against the OCI grammar, and skips an owner that fails
 instead of failing the catalog.
 
+`catalog.source: dockerhub` (`internal/registry/dockerhub.go`) does the same
+with the Docker Hub API: one paginated list per namespace, anonymous unless a
+username and personal access token are configured, in which case they are
+exchanged for a short-lived API token (cached until shortly before its `exp`).
+Anonymous listing stops after 100 entries per namespace; the truncated
+namespace is kept rather than dropped. The pieces both sources share — paging
+the in-memory list, mapping API statuses, the same-host check on next links,
+the per-owner skip rules — live in `catalogapi.go`, and their HTTP client
+(`api`) never inherits the registry's `insecure`.
+
 ### The token cache — `internal/registry/auth.go`
 
 A third, small cache: bearer tokens keyed by `(realm, service, scope)`, held
@@ -388,6 +398,8 @@ The whole OCI client, with no dependency on the server package.
 | `auth.go` | `WWW-Authenticate` parsing (a real scanner — the grammar has commas inside quoted scope values, so splitting on commas is always wrong), the token handshake, and the token cache. |
 | `cache.go` | The bounded TTL/LRU cache described above. |
 | `github.go` | `catalog.source: github`: the repository list from the GitHub packages API (token's user and organizations, or configured owners), paged in memory behind `Catalog`. |
+| `dockerhub.go` | `catalog.source: dockerhub`: the repository list from the Docker Hub API (configured namespaces, or the user's and its organizations'), with the PAT-to-API-token exchange. |
+| `catalogapi.go` | What the API-backed catalog sources share: in-memory paging, status mapping, next-link host check, per-owner skip rules. |
 
 Some behaviour that looks like an implementation detail but is a deliberate
 product decision:

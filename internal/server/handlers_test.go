@@ -496,6 +496,29 @@ func TestCatalogErrorMessage(t *testing.T) {
 	if strings.Contains(msg, "some registries never allow listing") {
 		t.Errorf("catalogError(github 401) = %q: it must not suggest the token is fine", msg)
 	}
+
+	// With the Docker Hub source a 401 comes from the token exchange.
+	hub := fmt.Errorf("%w: %w", &registry.StatusError{Method: "POST", URL: "https://hub.docker.com/v2/auth/token", StatusCode: 401, Message: "incorrect username or password"}, registry.ErrUnauthorized)
+	title, msg = catalogError(hub, "dockerhub")
+	if title != "Docker Hub rejected the credentials" {
+		t.Errorf("catalogError(dockerhub 401) title = %q", title)
+	}
+	for _, want := range []string{"incorrect username or password", "personal access token"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("catalogError(dockerhub 401) = %q, want it to mention %q", msg, want)
+		}
+	}
+
+	// A 401/403 on a listing, without a login, is not about credentials that
+	// may not even be configured.
+	anon := fmt.Errorf("%w: %w", &registry.StatusError{Method: "GET", URL: "https://hub.docker.com/v2/namespaces/team/repositories", StatusCode: 403, Message: "forbidden"}, registry.ErrUnauthorized)
+	title, msg = catalogError(anon, "dockerhub")
+	if title != "Docker Hub refused the listing" || strings.Contains(msg, "personal access token") {
+		t.Errorf("catalogError(dockerhub listing 403) = %q, %q", title, msg)
+	}
+	if !strings.Contains(msg, "forbidden") {
+		t.Errorf("catalogError(dockerhub listing 403) = %q, want Docker Hub's reason", msg)
+	}
 }
 
 // --- fragments --------------------------------------------------------------

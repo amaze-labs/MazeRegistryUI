@@ -132,8 +132,8 @@ anonymous token service — see [How authentication is chosen](#how-authenticati
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `source` | string | `registry` | `registry` lists repositories with the registry's own `/v2/_catalog`. `github` lists container packages through the GitHub REST API (`api.github.com`) instead — for GHCR, whose `/v2/_catalog` returns every public package on GHCR. |
-| `owners` | list of strings | *(empty)* | Only with `source: github`. The GitHub users and organizations to list. Empty means the token's own user plus every organization it belongs to; set, it means exactly those owners and nothing else. Users and organizations are told apart automatically. |
+| `source` | string | `registry` | `registry` lists repositories with the registry's own `/v2/_catalog`. `github` lists container packages through the GitHub REST API (`api.github.com`) instead — for GHCR, whose `/v2/_catalog` returns every public package on GHCR. `dockerhub` lists repositories through the Docker Hub API (`hub.docker.com`) — for Docker Hub, which refuses `/v2/_catalog` to everyone. |
+| `owners` | list of strings | *(empty)* | Only with `source: github` or `dockerhub`. The users and organizations (Docker Hub: namespaces) to list. Empty means the credential's own user plus every organization it belongs to; set, it means exactly those owners and nothing else. GitHub users and organizations are told apart automatically. |
 
 `source: github` needs the registry's credential — `auth.token` with
 `type: bearer`, or the password with `type: basic` — because GitHub's package
@@ -143,6 +143,17 @@ are found when `owners` is empty. The token is sent to `api.github.com` only
 when this source is set. Nothing is detected from `url`: a GHCR pull-through
 mirror can take its list from GitHub too, while tags and images still come from
 the mirror.
+
+`source: dockerhub` lists public namespaces anonymously, so with `owners` set
+no credential is needed — but anonymously Docker Hub returns only the **first
+100 repositories of a namespace** (a warning is logged when that truncates
+one). With `type: basic`, the Docker Hub username and a personal access token
+(read-only is enough) as password, private repositories are listed too, every
+namespace is walked to the end, and `owners` may be left empty to list the
+user's namespace plus its organizations. `type: bearer` is refused: the Hub
+API needs the username to exchange the token. Official images are the
+`library` namespace (`owners: [library]`). The same credential also lets tags
+and images load from `registry-1.docker.io` with the account's pull limits.
 
 ---
 
@@ -351,6 +362,28 @@ the `owners` you name. An organization the token cannot read — one enforcing
 SAML SSO the token is not authorized for, say — is skipped with a warning in
 the log rather than failing the whole catalog.
 
+### Docker Hub
+
+```yaml
+registries:
+  - id: dockerhub
+    name: Docker Hub
+    url: https://registry-1.docker.io
+    pull_host: docker.io
+    auth:
+      type: basic
+      username: ${DOCKERHUB_USER}
+      password_env: DOCKERHUB_TOKEN    # a personal access token, read-only
+    catalog:
+      source: dockerhub
+      owners: [my-team, library]       # omit to list your namespace and organizations
+```
+
+Docker Hub refuses `/v2/_catalog`, so `catalog.source: dockerhub` takes the list
+from the Docker Hub API. For public namespaces only, drop `auth` and keep
+`owners` — each namespace then stops at its first 100 repositories, a limit
+Docker Hub puts on anonymous listing.
+
 ### Self-signed internal registry
 
 ```yaml
@@ -538,8 +571,8 @@ Then work through:
 
 The catalog request was answered `401`, but that is a statement about listing,
 not necessarily about the credentials: Docker Hub refuses `/v2/_catalog` to
-everyone, and GitLab to anyone but an instance administrator, while the same
-credentials read every repository. Open a repository by URL
+everyone (use `catalog.source: dockerhub`), and GitLab to anyone but an
+instance administrator, while the same credentials read every repository. Open a repository by URL
 (`/r/<id>/repo/<name>`) to tell the two apart — if it loads, the credentials are
 fine and the registry simply does not let them list.
 
@@ -555,11 +588,24 @@ served, a warning is logged, and the next attempt waits 30 seconds (or
 `cache_ttl`, if shorter) instead of following every page view. Each refresh costs a few requests per organization, so on a token
 belonging to many organizations prefer a `cache_ttl` of several minutes.
 
+### "Docker Hub rejected the credentials"
+
+With `catalog.source: dockerhub` a `401` comes from exchanging the username and
+personal access token for an API token, and Docker Hub's reason is shown in
+brackets. Check that the token is valid and not expired, and that `username`
+is the account that owns it. A token Docker Hub stops accepting early (a
+rotated PAT) is renewed once by itself. A rate limit fails the refresh as a
+whole, like any other upstream error.
+
+"Docker Hub refused the listing" is the same answer on a namespace listing
+rather than on the login — with no credentials configured, it cannot be about
+them; Docker Hub's reason is in brackets.
+
 ### The catalog is empty, but images are definitely there
 
-- **The registry does not implement `/v2/_catalog`.** Docker Hub does not.
-  The repository and image views still work if you navigate to them directly;
-  the catalog will not populate.
+- **The registry does not implement `/v2/_catalog`.** The repository and image
+  views still work if you navigate to them directly; the catalog will not
+  populate. For Docker Hub, use `catalog.source: dockerhub`.
 - **GHCR without `catalog.source: github`.** GHCR's catalog lists every public
   package on GHCR, so yours are lost among strangers' — see
   [GHCR with a personal access token](#ghcr-with-a-personal-access-token).

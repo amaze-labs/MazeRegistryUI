@@ -96,6 +96,7 @@ type client struct {
 	// inherits Insecure: that is a statement about the registry, and the
 	// credential must not go to an API host whose certificate nobody checked.
 	api    *http.Client
+	hub    hubToken // the Docker Hub API token, for a "dockerhub" catalog
 	cache  *ttlCache
 	tokens *tokenCache
 	// challenges lets a repeat request authenticate without first being told
@@ -124,6 +125,11 @@ func New(opts Options) (Client, error) {
 	case CatalogSourceGitHub:
 		if opts.CatalogAPI == "" {
 			opts.CatalogAPI = githubAPIDefault
+		}
+		opts.CatalogAPI = strings.TrimRight(opts.CatalogAPI, "/")
+	case CatalogSourceDockerHub:
+		if opts.CatalogAPI == "" {
+			opts.CatalogAPI = dockerHubAPIDefault
 		}
 		opts.CatalogAPI = strings.TrimRight(opts.CatalogAPI, "/")
 	default:
@@ -176,7 +182,7 @@ func New(opts Options) (Client, error) {
 		api: &http.Client{
 			Transport:     apiTransport,
 			Timeout:       opts.Timeout,
-			CheckRedirect: stripAuthOnHostChange,
+			CheckRedirect: apiRedirect,
 		},
 	}, nil
 }
@@ -223,6 +229,21 @@ func stripAuthOnHostChange(req *http.Request, via []*http.Request) error {
 		req.Header.Del("Authorization")
 	}
 	return nil
+}
+
+// apiRedirect is the redirect policy of the catalog-source API client. Only a
+// GET follows a redirect, and loses its Authorization header when the host or
+// the scheme changes. Anything else — the Docker Hub login, whose body carries
+// the PAT and would be replayed on a 307 — stops at the redirect, which then
+// fails as an unexpected status.
+func apiRedirect(req *http.Request, via []*http.Request) error {
+	if req.Method != http.MethodGet {
+		return http.ErrUseLastResponse
+	}
+	if len(via) > 0 && req.URL.Scheme != via[len(via)-1].URL.Scheme {
+		req.Header.Del("Authorization")
+	}
+	return stripAuthOnHostChange(req, via)
 }
 
 // --- path safety ------------------------------------------------------------
@@ -457,8 +478,11 @@ func (c *client) Ping(ctx context.Context) error {
 
 func (c *client) Catalog(ctx context.Context, n int, last string) (*CatalogPage, error) {
 	n = clampPageSize(n)
-	if c.opts.CatalogSource == CatalogSourceGitHub {
+	switch c.opts.CatalogSource {
+	case CatalogSourceGitHub:
 		return listedCatalog(ctx, n, last, c.githubRepositories)
+	case CatalogSourceDockerHub:
+		return listedCatalog(ctx, n, last, c.dockerHubRepositories)
 	}
 	key := fmt.Sprintf("catalog|%d|%s", n, last)
 	if v, ok := c.cache.get(key); ok {

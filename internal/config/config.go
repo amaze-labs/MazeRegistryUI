@@ -124,6 +124,9 @@ var idPattern = regexp.MustCompile(`[^a-z0-9]+`)
 // githubLogin is the shape of a GitHub user or organization name.
 var githubLogin = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
+// dockerHubNamespace is the shape Docker Hub accepts for a namespace.
+var dockerHubNamespace = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*$`)
+
 // Load reads, expands and validates the configuration at path.
 func Load(path string) (*Config, error) {
 	raw, err := os.ReadFile(path)
@@ -379,7 +382,7 @@ func (r Registry) validateCatalog(where string) []error {
 	switch r.Catalog.Source {
 	case "registry":
 		if len(r.Catalog.Owners) > 0 {
-			errs = append(errs, fmt.Errorf("%s: catalog.owners only applies to catalog.source github", where))
+			errs = append(errs, fmt.Errorf("%s: catalog.owners only applies to catalog.source github or dockerhub", where))
 		}
 	case "github":
 		hasToken := (r.Auth.Type == "bearer" && r.Auth.Token != "") || (r.Auth.Type == "basic" && r.Auth.Password != "")
@@ -391,8 +394,20 @@ func (r Registry) validateCatalog(where string) []error {
 				errs = append(errs, fmt.Errorf("%s: catalog.owners: %q is not a valid GitHub user or organization name", where, owner))
 			}
 		}
+	case "dockerhub":
+		switch {
+		case r.Auth.Type == "bearer":
+			errs = append(errs, fmt.Errorf("%s: catalog.source dockerhub needs auth.type basic (the Docker Hub username and a personal access token as password), or no auth for public namespaces", where))
+		case len(r.Catalog.Owners) == 0 && (r.Auth.Type != "basic" || r.Auth.Password == ""):
+			errs = append(errs, fmt.Errorf("%s: catalog.source dockerhub needs catalog.owners, or basic credentials to list the user's own namespaces and organizations", where))
+		}
+		for _, owner := range r.Catalog.Owners {
+			if !dockerHubNamespace.MatchString(owner) {
+				errs = append(errs, fmt.Errorf("%s: catalog.owners: %q is not a valid Docker Hub namespace (lowercase letters, digits and . _ - between them)", where, owner))
+			}
+		}
 	default:
-		errs = append(errs, fmt.Errorf("%s: catalog.source %q is not one of registry, github", where, r.Catalog.Source))
+		errs = append(errs, fmt.Errorf("%s: catalog.source %q is not one of registry, github, dockerhub", where, r.Catalog.Source))
 	}
 	return errs
 }
