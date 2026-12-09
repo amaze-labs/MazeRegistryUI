@@ -6,7 +6,7 @@ The deep reference is `docs/ARCHITECTURE.md` (request path, caches, templates, s
 
 ## Stack
 
-- **Go 1.25, standard library first.** The only third-party module is `gopkg.in/yaml.v3`. Routing is `net/http`'s `ServeMux` with Go 1.22+ patterns — no router, no framework, no ORM, no DI. A new dependency needs a good reason and an AGPLv3-compatible licence (`THIRD-PARTY-NOTICES.md`).
+- **Go 1.25 language level, built and tested with the `toolchain` in `go.mod` (keep it on the Dockerfile builder's Go minor), standard library first.** The only third-party module is `gopkg.in/yaml.v3`. Routing is `net/http`'s `ServeMux` with Go 1.22+ patterns — no router, no framework, no ORM, no DI. A new dependency needs a good reason and an AGPLv3-compatible licence (`THIRD-PARTY-NOTICES.md`).
 - **Server-rendered HTML** with `html/template`, **HTMX** for the few interactive parts (lazy catalog and tag rows, collapsed namespace groups, catalog search, health dots). The page must be useful before any script runs: HTMX is progressive enhancement, never load-bearing.
 - **No Node toolchain.** CSS, fonts (Archivo and JetBrains Mono, variable woff2), `htmx.min.js`, `theme.js`, `app.js` and icons are committed under `web/static/` and embedded with `embed.FS`. Nothing is fetched from a CDN — that is what makes the strict CSP and air-gapped installs possible. Don't add a bundler, a CSS framework or a webfont from a third-party origin.
 - **Deployment**: one static binary (`CGO_ENABLED=0`) in `gcr.io/distroless/static-debian12:nonroot` (uid 65532). No shell in the image, so no `HEALTHCHECK` — probes come from outside on `/healthz`. One YAML config file, credentials via `${VAR}` / `*_env`.

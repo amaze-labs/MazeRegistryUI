@@ -43,7 +43,7 @@ Go project itself.
 
 ## Not redistributed
 
-The base images referenced by the `Dockerfile` (`golang:1.25-alpine` for the
+The base images referenced by the `Dockerfile` (`golang:<version>-alpine` for the
 build stage, `gcr.io/distroless/static-debian12` for the runtime stage) are
 pulled at build time and are not part of this repository. The published image
 contains the distroless layer plus this project's statically linked binary;
