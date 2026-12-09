@@ -519,6 +519,18 @@ func TestCatalogErrorMessage(t *testing.T) {
 	if !strings.Contains(msg, "forbidden") {
 		t.Errorf("catalogError(dockerhub listing 403) = %q, want Docker Hub's reason", msg)
 	}
+	// GitLab lists a group's repositories to its members only, and a token
+	// without read_api gets 403 insufficient_scope from every call.
+	gl := fmt.Errorf("%w: %w", &registry.StatusError{Method: "GET", URL: "https://gitlab.com/api/v4/groups/team/registry/repositories", StatusCode: 403, Message: "403 Forbidden"}, registry.ErrUnauthorized)
+	title, msg = catalogError(gl, "gitlab")
+	if title != "GitLab refused the listing" {
+		t.Errorf("catalogError(gitlab 403) title = %q", title)
+	}
+	for _, want := range []string{"403 Forbidden", "read_api", "member"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("catalogError(gitlab 403) = %q, want it to mention %q", msg, want)
+		}
+	}
 }
 
 // --- fragments --------------------------------------------------------------

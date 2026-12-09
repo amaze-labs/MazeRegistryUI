@@ -132,6 +132,13 @@ func New(opts Options) (Client, error) {
 			opts.CatalogAPI = dockerHubAPIDefault
 		}
 		opts.CatalogAPI = strings.TrimRight(opts.CatalogAPI, "/")
+	case CatalogSourceGitLab:
+		// No default: a self-managed registry whose API URL was forgotten
+		// would send its token to gitlab.com.
+		if opts.CatalogAPI == "" {
+			return nil, errors.New("registry: catalog source gitlab needs the GitLab API URL")
+		}
+		opts.CatalogAPI = strings.TrimRight(opts.CatalogAPI, "/")
 	default:
 		return nil, fmt.Errorf("registry: unknown catalog source %q", opts.CatalogSource)
 	}
@@ -483,6 +490,8 @@ func (c *client) Catalog(ctx context.Context, n int, last string) (*CatalogPage,
 		return listedCatalog(ctx, n, last, c.githubRepositories)
 	case CatalogSourceDockerHub:
 		return listedCatalog(ctx, n, last, c.dockerHubRepositories)
+	case CatalogSourceGitLab:
+		return listedCatalog(ctx, n, last, c.gitlabRepositories)
 	}
 	key := fmt.Sprintf("catalog|%d|%s", n, last)
 	if v, ok := c.cache.get(key); ok {

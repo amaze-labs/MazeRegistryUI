@@ -1008,6 +1008,9 @@ func catalogError(err error, source string) (title, msg string) {
 		}
 		return "Docker Hub rejected the credentials", "Docker Hub rejected the configured username and personal access token" + reason +
 			". Check that the token is valid and not expired, and that the username is the token's owner."
+	case registry.CatalogSourceGitLab:
+		return "GitLab refused the listing", "GitLab refused to list the registry repositories" + reason +
+			". Check that the token has read_api, and that its user is a member of each group: GitLab lists a group's repositories to its members only (name public projects instead)."
 	default:
 		return "Cannot list this registry", catalogUnauthorized
 	}

@@ -71,6 +71,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 			DeleteEnabled: r.DeleteEnabled,
 			CatalogSource: r.Catalog.Source,
 			CatalogOwners: r.Catalog.Owners,
+			CatalogAPI:    r.Catalog.APIURL,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("registry %q: %w", r.ID, err)

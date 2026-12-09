@@ -49,9 +49,17 @@ func apiStatus(resp *http.Response, rawURL string) error {
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 	var doc struct {
-		Message string `json:"message"`
+		Message     string `json:"message"`
+		Error       string `json:"error"` // OAuth-style answers (GitLab's insufficient_scope)
+		Description string `json:"error_description"`
 	}
 	_ = json.Unmarshal(body, &doc)
+	if doc.Message == "" && doc.Error != "" {
+		doc.Message = doc.Error
+		if doc.Description != "" {
+			doc.Message += ": " + doc.Description
+		}
+	}
 	status := &StatusError{
 		Method:     requestMethod(resp),
 		URL:        sanitiseURL(rawURL),
@@ -78,6 +86,29 @@ func requestMethod(resp *http.Response) string {
 		return resp.Request.Method
 	}
 	return http.MethodGet
+}
+
+// linkNext returns the rel="next" target of a Link header when it stays on
+// the API host (apiNext), and "" otherwise.
+func (c *client) linkNext(header string) string {
+	for _, link := range splitLinkHeader(header) {
+		target, params := parseLink(link)
+		if target == "" || !hasRel(params["rel"], "next") {
+			continue
+		}
+		return c.apiNext(target)
+	}
+	return ""
+}
+
+// apiToken is the registry's credential as an API token (GitHub, GitLab): the
+// bearer token, or the password of a basic configuration (a PAT used as a
+// registry password).
+func (c *client) apiToken() string {
+	if strings.EqualFold(c.opts.Auth.Type, "bearer") {
+		return c.opts.Auth.Token
+	}
+	return c.opts.Auth.Password
 }
 
 // apiNext resolves a pagination link against the API base and returns it

@@ -22,8 +22,8 @@ one binary and one config file, light enough for a phone.
   keyboard navigation (`/`, `j`/`k`, `enter`, `c`), dark and light themes, and
   manifest deletion where you allow it.
 - **Works with what you run** — OCI Distribution v1.1: Distribution 3.x,
-  Harbor, GHCR (browsed through the GitHub packages API), Docker Hub (browsed
-  through the Hub API), Gitea, Zot, Artifactory. Anonymous, basic, bearer token and the token-service handshake.
+  Harbor, GHCR (browsed through the GitHub packages API), Docker Hub (through
+  the Hub API), GitLab (through the GitLab API), Gitea, Zot, Artifactory. Anonymous, basic, bearer token and the token-service handshake.
 - **Credentials stay on the server** — the browser never talks to a registry:
   every call is proxied, so tokens never reach the page and no registry needs
   CORS.

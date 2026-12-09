@@ -88,12 +88,17 @@ type Registry struct {
 
 // Catalog says where the repository list comes from.
 type Catalog struct {
-	// Source is "registry" (/v2/_catalog) or "github" (the GitHub packages
-	// API, for GHCR, whose own catalog lists every public package).
+	// Source is "registry" (/v2/_catalog), "github" (the GitHub packages API,
+	// for GHCR, whose own catalog lists every public package), "dockerhub"
+	// (the Docker Hub API) or "gitlab" (the GitLab REST API).
 	Source string `yaml:"source"`
-	// Owners limits a github catalog to these users and organizations. Empty
-	// means the token's user and every organization it belongs to.
+	// Owners limits an API catalog to these users, organizations, Docker Hub
+	// namespaces or GitLab groups and projects. Empty means the credential's
+	// user and everything it belongs to.
 	Owners []string `yaml:"owners"`
+	// APIURL is the GitLab host of a self-managed instance; gitlab.com when
+	// empty. Only for source gitlab.
+	APIURL string `yaml:"api_url"`
 }
 
 // Auth describes registry credentials.
@@ -126,6 +131,9 @@ var githubLogin = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
 // dockerHubNamespace is the shape Docker Hub accepts for a namespace.
 var dockerHubNamespace = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*$`)
+
+// gitlabPath is the shape of a GitLab group or project full path.
+var gitlabPath = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`)
 
 // Load reads, expands and validates the configuration at path.
 func Load(path string) (*Config, error) {
@@ -382,7 +390,7 @@ func (r Registry) validateCatalog(where string) []error {
 	switch r.Catalog.Source {
 	case "registry":
 		if len(r.Catalog.Owners) > 0 {
-			errs = append(errs, fmt.Errorf("%s: catalog.owners only applies to catalog.source github or dockerhub", where))
+			errs = append(errs, fmt.Errorf("%s: catalog.owners only applies to catalog.source github, dockerhub or gitlab", where))
 		}
 	case "github":
 		hasToken := (r.Auth.Type == "bearer" && r.Auth.Token != "") || (r.Auth.Type == "basic" && r.Auth.Password != "")
@@ -406,8 +414,34 @@ func (r Registry) validateCatalog(where string) []error {
 				errs = append(errs, fmt.Errorf("%s: catalog.owners: %q is not a valid Docker Hub namespace (lowercase letters, digits and . _ - between them)", where, owner))
 			}
 		}
+	case "gitlab":
+		hasToken := (r.Auth.Type == "bearer" && r.Auth.Token != "") || (r.Auth.Type == "basic" && r.Auth.Password != "")
+		if len(r.Catalog.Owners) == 0 && !hasToken {
+			errs = append(errs, fmt.Errorf("%s: catalog.source gitlab needs catalog.owners, or a token (read_api) to list the user's groups and projects", where))
+		}
+		for _, owner := range r.Catalog.Owners {
+			if !gitlabPath.MatchString(owner) {
+				errs = append(errs, fmt.Errorf("%s: catalog.owners: %q is not a valid GitLab group or project path", where, owner))
+			}
+		}
+		if r.Catalog.APIURL == "" {
+			// No default: a self-managed registry would send its token to
+			// gitlab.com.
+			errs = append(errs, fmt.Errorf("%s: catalog.source gitlab needs catalog.api_url (https://gitlab.com for GitLab.com, the GitLab host of a self-managed instance)", where))
+		} else {
+			u, err := url.Parse(r.Catalog.APIURL)
+			switch {
+			case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil:
+				errs = append(errs, fmt.Errorf("%s: catalog.api_url %q must be an absolute http or https URL", where, r.Catalog.APIURL))
+			case strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/api/v4"):
+				errs = append(errs, fmt.Errorf("%s: catalog.api_url is the GitLab host, without /api/v4", where))
+			}
+		}
 	default:
-		errs = append(errs, fmt.Errorf("%s: catalog.source %q is not one of registry, github, dockerhub", where, r.Catalog.Source))
+		errs = append(errs, fmt.Errorf("%s: catalog.source %q is not one of registry, github, dockerhub, gitlab", where, r.Catalog.Source))
+	}
+	if r.Catalog.APIURL != "" && r.Catalog.Source != "gitlab" {
+		errs = append(errs, fmt.Errorf("%s: catalog.api_url only applies to catalog.source gitlab", where))
 	}
 	return errs
 }

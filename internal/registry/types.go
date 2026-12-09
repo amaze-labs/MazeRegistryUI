@@ -205,13 +205,14 @@ type Options struct {
 	DeleteEnabled bool
 	// CatalogSource is where Catalog takes the repository list from: "" or
 	// "registry" for /v2/_catalog, "github" for the GitHub packages API,
-	// "dockerhub" for the Docker Hub API.
+	// "dockerhub" for the Docker Hub API, "gitlab" for the GitLab REST API.
 	CatalogSource string
 	// CatalogOwners limits an API-backed catalog to these users and
 	// organizations. Empty means the credential's user and all its
 	// organizations.
 	CatalogOwners []string
 	// CatalogAPI is the base URL of the catalog source's API, the source's
-	// public endpoint when empty. Tests point it at a fake.
+	// public endpoint when empty: the GitLab host of a self-managed instance
+	// (catalog.api_url), or a fake in tests.
 	CatalogAPI string
 }

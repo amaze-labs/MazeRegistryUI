@@ -175,7 +175,12 @@ with the Docker Hub API: one paginated list per namespace, anonymous unless a
 username and personal access token are configured, in which case they are
 exchanged for a short-lived API token (cached until shortly before its `exp`).
 Anonymous listing stops after 100 entries per namespace; the truncated
-namespace is kept rather than dropped. The pieces both sources share — paging
+namespace is kept rather than dropped. `catalog.source: gitlab`
+(`internal/registry/gitlab.go`) asks `/api/v4` on `catalog.api_url` for the
+registry repositories of each group or project (a path is tried as a group,
+then — only on `404` — as a project), or of the user's groups and owned
+projects; paths reach the URL as one escaped segment after matching the GitLab
+path grammar. The pieces the sources share — paging
 the in-memory list, mapping API statuses, the same-host check on next links,
 the per-owner skip rules — live in `catalogapi.go`, and their HTTP client
 (`api`) never inherits the registry's `insecure`.
@@ -399,7 +404,8 @@ The whole OCI client, with no dependency on the server package.
 | `cache.go` | The bounded TTL/LRU cache described above. |
 | `github.go` | `catalog.source: github`: the repository list from the GitHub packages API (token's user and organizations, or configured owners), paged in memory behind `Catalog`. |
 | `dockerhub.go` | `catalog.source: dockerhub`: the repository list from the Docker Hub API (configured namespaces, or the user's and its organizations'), with the PAT-to-API-token exchange. |
-| `catalogapi.go` | What the API-backed catalog sources share: in-memory paging, status mapping, next-link host check, per-owner skip rules. |
+| `gitlab.go` | `catalog.source: gitlab`: the repository list from the GitLab REST API (configured groups and projects, or the user's), on `catalog.api_url`. |
+| `catalogapi.go` | What the API-backed catalog sources share: in-memory paging, status mapping, `Link`/next-link host check, the token, per-owner skip rules. |
 
 Some behaviour that looks like an implementation detail but is a deliberate
 product decision:

@@ -164,7 +164,7 @@ func githubList[T any](ctx context.Context, c *client, path string) ([]T, error)
 			return nil, fmt.Errorf("registry: decoding %s: %w", sanitiseURL(next), err)
 		}
 		out = append(out, items...)
-		next = c.githubNext(link)
+		next = c.linkNext(link)
 	}
 	return out, nil
 }
@@ -178,7 +178,7 @@ func (c *client) githubGet(ctx context.Context, rawURL string) (body []byte, lin
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", githubAPIVersion)
 	req.Header.Set("User-Agent", c.opts.UserAgent)
-	if token := c.githubToken(); token != "" {
+	if token := c.apiToken(); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
@@ -195,26 +195,4 @@ func (c *client) githubGet(ctx context.Context, rawURL string) (body []byte, lin
 		return nil, "", fmt.Errorf("registry: reading %s: %w", sanitiseURL(rawURL), err)
 	}
 	return body, resp.Header.Get("Link"), nil
-}
-
-// githubNext returns the rel="next" target of a Link header when it points at
-// the configured API host, and "" otherwise.
-func (c *client) githubNext(header string) string {
-	for _, link := range splitLinkHeader(header) {
-		target, params := parseLink(link)
-		if target == "" || !hasRel(params["rel"], "next") {
-			continue
-		}
-		return c.apiNext(target)
-	}
-	return ""
-}
-
-// githubToken is the credential GitHub accepts: the bearer token, or the
-// password of a basic configuration (a PAT used as a registry password).
-func (c *client) githubToken() string {
-	if strings.EqualFold(c.opts.Auth.Type, "bearer") {
-		return c.opts.Auth.Token
-	}
-	return c.opts.Auth.Password
 }

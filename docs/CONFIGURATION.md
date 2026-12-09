@@ -132,8 +132,9 @@ anonymous token service — see [How authentication is chosen](#how-authenticati
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `source` | string | `registry` | `registry` lists repositories with the registry's own `/v2/_catalog`. `github` lists container packages through the GitHub REST API (`api.github.com`) instead — for GHCR, whose `/v2/_catalog` returns every public package on GHCR. `dockerhub` lists repositories through the Docker Hub API (`hub.docker.com`) — for Docker Hub, which refuses `/v2/_catalog` to everyone. |
-| `owners` | list of strings | *(empty)* | Only with `source: github` or `dockerhub`. The users and organizations (Docker Hub: namespaces) to list. Empty means the credential's own user plus every organization it belongs to; set, it means exactly those owners and nothing else. GitHub users and organizations are told apart automatically. |
+| `source` | string | `registry` | `registry` lists repositories with the registry's own `/v2/_catalog`. `github` lists container packages through the GitHub REST API (`api.github.com`) instead — for GHCR, whose `/v2/_catalog` returns every public package on GHCR. `dockerhub` lists repositories through the Docker Hub API (`hub.docker.com`) — for Docker Hub, which refuses `/v2/_catalog` to everyone. `gitlab` lists registry repositories through the GitLab REST API — for GitLab, which reserves `/v2/_catalog` to instance administrators. |
+| `owners` | list of strings | *(empty)* | Only with `source: github`, `dockerhub` or `gitlab`. The users and organizations (Docker Hub: namespaces; GitLab: full paths of groups or projects) to list. Empty means the credential's own user plus every organization or group it belongs to; set, it means exactly those owners and nothing else. GitHub users and organizations, and GitLab groups and projects, are told apart automatically. |
+| `api_url` | string | *(required with `gitlab`)* | Only with `source: gitlab`: the GitLab host whose `/api/v4` is asked, without `/api/v4` — `https://gitlab.com` for GitLab.com; on a self-managed instance usually not the registry's host (`gitlab.example.com` vs `registry.example.com`). Never derived from `url`, and deliberately without a default: a forgotten one would send a self-managed instance's token to gitlab.com. |
 
 `source: github` needs the registry's credential — `auth.token` with
 `type: bearer`, or the password with `type: basic` — because GitHub's package
@@ -154,6 +155,20 @@ user's namespace plus its organizations. `type: bearer` is refused: the Hub
 API needs the username to exchange the token. Official images are the
 `library` namespace (`owners: [library]`). The same credential also lets tags
 and images load from `registry-1.docker.io` with the account's pull limits.
+
+`source: gitlab` sends the registry's token (the basic password, or the bearer
+token) to the GitLab API; it needs `read_api`, plus `read_registry` for the
+registry itself. Each `owners` path is tried as a group, then as a project.
+GitLab lists a group's repositories **to its members only** — a public group
+the token's user does not belong to answers `403` and is skipped with a
+warning; name its public projects instead, which need no token at all. With
+`owners` empty the token is required: every group its user is a member of is
+listed, plus the projects it owns (a group already covers its subgroups and
+their projects; projects with the registry disabled are left out). The API
+client always verifies TLS, even with `insecure: true` on the registry. Pages
+are followed with GitLab's `X-Next-Page`; a `Link` to another host — GitLab
+builds it from its `external_url` — fails the refresh instead of truncating
+the list.
 
 ---
 
@@ -384,6 +399,27 @@ from the Docker Hub API. For public namespaces only, drop `auth` and keep
 `owners` — each namespace then stops at its first 100 repositories, a limit
 Docker Hub puts on anonymous listing.
 
+### GitLab
+
+```yaml
+registries:
+  - id: gitlab
+    name: GitLab
+    url: https://registry.gitlab.com
+    auth:
+      type: basic
+      username: ci-reader              # any name: GitLab checks the token
+      password_env: GITLAB_TOKEN       # a PAT with read_api + read_registry
+    catalog:
+      source: gitlab
+      api_url: https://gitlab.com            # a self-managed instance: its GitLab host
+      owners: [my-group, other-group/app]    # omit to list your groups and projects
+```
+
+GitLab answers `/v2/_catalog` only for instance administrators, so
+`catalog.source: gitlab` takes the list from the GitLab API: each group's or
+project's registry repositories, sub-paths included (`my-group/app/cache`).
+
 ### Self-signed internal registry
 
 ```yaml
@@ -572,7 +608,8 @@ Then work through:
 The catalog request was answered `401`, but that is a statement about listing,
 not necessarily about the credentials: Docker Hub refuses `/v2/_catalog` to
 everyone (use `catalog.source: dockerhub`), and GitLab to anyone but an
-instance administrator, while the same credentials read every repository. Open a repository by URL
+instance administrator (use `catalog.source: gitlab`), while the same
+credentials read every repository. Open a repository by URL
 (`/r/<id>/repo/<name>`) to tell the two apart — if it loads, the credentials are
 fine and the registry simply does not let them list.
 
@@ -600,6 +637,15 @@ whole, like any other upstream error.
 "Docker Hub refused the listing" is the same answer on a namespace listing
 rather than on the login — with no credentials configured, it cannot be about
 them; Docker Hub's reason is in brackets.
+
+### "GitLab refused the listing"
+
+With `catalog.source: gitlab` every configured group and project answered
+`401` or `403`; GitLab's reason is in brackets. `insufficient_scope` means the
+token lacks `read_api` (`read_registry` alone cannot list). A plain
+`403 Forbidden` on a group means the token's user is not a member of it:
+GitLab lists a group's repositories to members only, so name its public
+projects in `owners` instead.
 
 ### The catalog is empty, but images are definitely there
 

@@ -252,7 +252,7 @@ func TestGitHubCatalogPagesInMemory(t *testing.T) {
 func TestNewRejectsUnknownCatalogSource(t *testing.T) {
 	t.Parallel()
 
-	_, err := New(Options{BaseURL: "https://registry.example.com", CatalogSource: "gitlab"})
+	_, err := New(Options{BaseURL: "https://registry.example.com", CatalogSource: "bitbucket"})
 	if err == nil {
 		t.Fatal("New accepted an unknown catalog source")
 	}
