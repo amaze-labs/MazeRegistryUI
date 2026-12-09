@@ -157,6 +157,17 @@ Two behaviours worth knowing when changing this:
   browsable; the list is simply truncated, which is better than an unbounded
   allocation driven by a remote system.
 
+Where the list comes from is the client's business, not the index's. By
+default `Client.Catalog` pages through `/v2/_catalog`; with
+`catalog.source: github` (`internal/registry/github.go`) it builds the list from
+the GitHub packages API — the token's user and organizations, or the configured
+`owners` — caches it for `cache_ttl` and cuts pages from it with the same
+`n`/`last` cursor, so the index cannot tell the two apart. That path talks to
+`api.github.com` with the registry's own PAT, follows `Link` pagination only
+while it stays on the API host, validates every login before it reaches a URL
+and every `owner/name` against the OCI grammar, and skips an owner that fails
+instead of failing the catalog.
+
 ### The token cache — `internal/registry/auth.go`
 
 A third, small cache: bearer tokens keyed by `(realm, service, scope)`, held
@@ -374,6 +385,7 @@ The whole OCI client, with no dependency on the server package.
 | `manifest.go` | Decoding OCI image manifests, OCI indexes and their Docker v2 equivalents into one `manifestDoc`; parsing config blobs and zipping history onto layers. Schema 1 media types are recognised only so they can be rejected with `ErrUnsupported`. |
 | `auth.go` | `WWW-Authenticate` parsing (a real scanner — the grammar has commas inside quoted scope values, so splitting on commas is always wrong), the token handshake, and the token cache. |
 | `cache.go` | The bounded TTL/LRU cache described above. |
+| `github.go` | `catalog.source: github`: the repository list from the GitHub packages API (token's user and organizations, or configured owners), paged in memory behind `Catalog`. |
 
 Some behaviour that looks like an implementation detail but is a deliberate
 product decision:

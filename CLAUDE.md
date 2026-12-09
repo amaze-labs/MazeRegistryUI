@@ -15,7 +15,7 @@ The deep reference is `docs/ARCHITECTURE.md` (request path, caches, templates, s
 
 - `cmd/mazeregistryui/` — flags (`-config`, `-check`, `-version`, `-log-format`), logger, signal handling. Thin; keep it that way.
 - `internal/config/` — schema, defaults (`applyDefaults`), `${VAR}` expansion on the raw text, `KnownFields(true)` decoding, `Validate` (collects every error with `errors.Join`).
-- `internal/registry/` — the OCI Distribution v1.1 client: `types.go` (the `Client` interface, sentinel errors, display model), `client.go`, `manifest.go`, `auth.go` (`WWW-Authenticate` scanner + token cache), `cache.go` (bounded TTL/LRU). No dependency on `server`.
+- `internal/registry/` — the OCI Distribution v1.1 client: `types.go` (the `Client` interface, sentinel errors, display model), `client.go`, `manifest.go`, `auth.go` (`WWW-Authenticate` scanner + token cache), `cache.go` (bounded TTL/LRU), `github.go` (the GHCR catalog from the GitHub packages API). No dependency on `server`.
 - `internal/server/` — routing (`server.go`), one handler per route plus its view model (`handlers.go`), catalog index (`catalog.go`), templates (`render.go`), security headers / CSRF / access log (`middleware.go`), humanisers (`humanize.go`).
 - `internal/version/` — build metadata injected with `-ldflags -X`.
 - `web/templates/` — `base.html` plus one file per page, each defining a `content` block; `partials/` for everything HTMX asks for directly. `web/static/` — the embedded assets.

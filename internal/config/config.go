@@ -81,6 +81,17 @@ type Registry struct {
 	DeleteEnabled bool          `yaml:"delete_enabled"`
 	Timeout       time.Duration `yaml:"timeout"`
 	CacheTTL      time.Duration `yaml:"cache_ttl"`
+	Catalog       Catalog       `yaml:"catalog"`
+}
+
+// Catalog says where the repository list comes from.
+type Catalog struct {
+	// Source is "registry" (/v2/_catalog) or "github" (the GitHub packages
+	// API, for GHCR, whose own catalog lists every public package).
+	Source string `yaml:"source"`
+	// Owners limits a github catalog to these users and organizations. Empty
+	// means the token's user and every organization it belongs to.
+	Owners []string `yaml:"owners"`
 }
 
 // Auth describes registry credentials.
@@ -107,6 +118,9 @@ const (
 )
 
 var idPattern = regexp.MustCompile(`[^a-z0-9]+`)
+
+// githubLogin is the shape of a GitHub user or organization name.
+var githubLogin = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
 // Load reads, expands and validates the configuration at path.
 func Load(path string) (*Config, error) {
@@ -262,6 +276,9 @@ func (c *Config) applyDefaults() {
 		if r.CacheTTL == 0 {
 			r.CacheTTL = DefaultCacheTTL
 		}
+		if r.Catalog.Source == "" {
+			r.Catalog.Source = "registry"
+		}
 		r.URL = strings.TrimRight(r.URL, "/")
 	}
 
@@ -344,6 +361,8 @@ func (c *Config) Validate() error {
 		default:
 			errs = append(errs, fmt.Errorf("%s: auth.type %q is not one of none, basic, bearer", where, r.Auth.Type))
 		}
+
+		errs = append(errs, r.validateCatalog(where)...)
 	}
 
 	if c.UI.DefaultRegistry != "" && !seen[c.UI.DefaultRegistry] {
@@ -351,6 +370,29 @@ func (c *Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+func (r Registry) validateCatalog(where string) []error {
+	var errs []error
+	switch r.Catalog.Source {
+	case "registry":
+		if len(r.Catalog.Owners) > 0 {
+			errs = append(errs, fmt.Errorf("%s: catalog.owners only applies to catalog.source github", where))
+		}
+	case "github":
+		hasToken := (r.Auth.Type == "bearer" && r.Auth.Token != "") || (r.Auth.Type == "basic" && r.Auth.Password != "")
+		if !hasToken {
+			errs = append(errs, fmt.Errorf("%s: catalog.source github needs a token: GitHub's package API requires authentication, even for public packages (use a classic PAT with read:packages as auth.token or the basic password)", where))
+		}
+		for _, owner := range r.Catalog.Owners {
+			if !githubLogin.MatchString(owner) {
+				errs = append(errs, fmt.Errorf("%s: catalog.owners: %q is not a valid GitHub user or organization name", where, owner))
+			}
+		}
+	default:
+		errs = append(errs, fmt.Errorf("%s: catalog.source %q is not one of registry, github", where, r.Catalog.Source))
+	}
+	return errs
 }
 
 // Registry returns the registry with the given id.

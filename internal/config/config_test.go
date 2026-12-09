@@ -853,3 +853,64 @@ func TestParseNonMappingDocument(t *testing.T) {
 		t.Fatalf("error %q neither reports a parse failure nor an empty document", msg)
 	}
 }
+
+func TestCatalogDefaults(t *testing.T) {
+	cfg := parseOK(t, minimal)
+	got := cfg.Registries[0].Catalog
+	if got.Source != "registry" || got.Owners != nil {
+		t.Fatalf("Catalog = %+v, want source registry and no owners", got)
+	}
+}
+
+func TestCatalogGitHub(t *testing.T) {
+	cfg := parseOK(t, `
+registries:
+  - name: GHCR
+    url: https://ghcr.io
+    auth:
+      type: bearer
+      token: pat
+    catalog:
+      source: github
+      owners: [team, alice]
+`)
+	got := cfg.Registries[0].Catalog
+	if got.Source != "github" || strings.Join(got.Owners, ",") != "team,alice" {
+		t.Fatalf("Catalog = %+v, want source github and owners [team alice]", got)
+	}
+}
+
+func TestValidateCatalog(t *testing.T) {
+	tests := []struct {
+		name    string
+		auth    string
+		catalog string
+		wantErr string
+	}{
+		{name: "github with bearer", auth: "      type: bearer\n      token: pat\n", catalog: "      source: github\n"},
+		{name: "github with a basic password", auth: "      type: basic\n      username: alice\n      password: pat\n", catalog: "      source: github\n"},
+		{name: "explicit registry", catalog: "      source: registry\n"},
+		{name: "unknown source", catalog: "      source: gitlab\n", wantErr: `catalog.source "gitlab" is not one of registry, github`},
+		{name: "owners without github", catalog: "      owners: [team]\n", wantErr: "catalog.owners only applies to catalog.source github"},
+		{name: "github without credentials", catalog: "      source: github\n", wantErr: "GitHub's package API requires authentication, even for public packages"},
+		{name: "github with basic and no password", auth: "      type: basic\n      username: alice\n", catalog: "      source: github\n", wantErr: "GitHub's package API requires authentication, even for public packages"},
+		{name: "invalid owner", auth: "      type: bearer\n      token: pat\n", catalog: "      source: github\n      owners: [../team]\n", wantErr: `catalog.owners: "../team" is not a valid GitHub user or organization name`},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := "registries:\n  - id: r\n    name: r\n    url: https://a.example.com\n"
+			if tc.auth != "" {
+				raw += "    auth:\n" + tc.auth
+			}
+			raw += "    catalog:\n" + tc.catalog
+			if tc.wantErr == "" {
+				parseOK(t, raw)
+				return
+			}
+			if msg := parseErr(t, raw); !strings.Contains(msg, tc.wantErr) {
+				t.Fatalf("error %q does not contain %q", msg, tc.wantErr)
+			}
+		})
+	}
+}

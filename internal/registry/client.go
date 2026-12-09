@@ -89,9 +89,13 @@ func (e *StatusError) Error() string {
 
 // client is the Client implementation. It is safe for concurrent use.
 type client struct {
-	opts   Options
-	base   string // normalised base URL, no trailing slash, no /v2 suffix
-	hc     *http.Client
+	opts Options
+	base string // normalised base URL, no trailing slash, no /v2 suffix
+	hc   *http.Client
+	// gh talks to the GitHub API for a "github" catalog. It never inherits
+	// Insecure: that is a statement about the registry, and the PAT must not
+	// go to an api.github.com whose certificate nobody checked.
+	gh     *http.Client
 	cache  *ttlCache
 	tokens *tokenCache
 	// challenges lets a repeat request authenticate without first being told
@@ -113,6 +117,17 @@ func New(opts Options) (Client, error) {
 	case "", "none", "basic", "bearer":
 	default:
 		return nil, fmt.Errorf("registry: unknown auth type %q", opts.Auth.Type)
+	}
+
+	switch opts.CatalogSource {
+	case "", CatalogSourceRegistry:
+	case CatalogSourceGitHub:
+		if opts.GitHubAPI == "" {
+			opts.GitHubAPI = githubAPIDefault
+		}
+		opts.GitHubAPI = strings.TrimRight(opts.GitHubAPI, "/")
+	default:
+		return nil, fmt.Errorf("registry: unknown catalog source %q", opts.CatalogSource)
 	}
 
 	if opts.Timeout <= 0 {
@@ -140,6 +155,7 @@ func New(opts Options) (Client, error) {
 		ExpectContinueTimeout: 1 * time.Second,
 		ResponseHeaderTimeout: opts.Timeout,
 	}
+	githubTransport := transport.Clone()
 	if opts.Insecure {
 		// Opt-in, for internal registries with self-signed certificates.
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
@@ -154,6 +170,11 @@ func New(opts Options) (Client, error) {
 		log:        slog.Default(),
 		hc: &http.Client{
 			Transport:     transport,
+			Timeout:       opts.Timeout,
+			CheckRedirect: stripAuthOnHostChange,
+		},
+		gh: &http.Client{
+			Transport:     githubTransport,
 			Timeout:       opts.Timeout,
 			CheckRedirect: stripAuthOnHostChange,
 		},
@@ -436,6 +457,9 @@ func (c *client) Ping(ctx context.Context) error {
 
 func (c *client) Catalog(ctx context.Context, n int, last string) (*CatalogPage, error) {
 	n = clampPageSize(n)
+	if c.opts.CatalogSource == CatalogSourceGitHub {
+		return c.githubCatalog(ctx, n, last)
+	}
 	key := fmt.Sprintf("catalog|%d|%s", n, last)
 	if v, ok := c.cache.get(key); ok {
 		if page, ok := v.(*CatalogPage); ok {

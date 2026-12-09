@@ -105,6 +105,7 @@ slow or broken registry cannot affect the others.
 | `timeout` | duration | `20s` | Per-request timeout for calls to this registry, and the response-header timeout on its transport. |
 | `cache_ttl` | duration | `60s` | How long tag-addressed data (tag lists, catalog listings, tag→manifest lookups) is reused. Digest-addressed content is immutable and always cached for one hour regardless of this value. |
 | `auth` | object | `{type: none}` | Credentials — see below. |
+| `catalog` | object | `{source: registry}` | Where the repository list comes from — see [`registries[].catalog`](#registriescatalog). |
 
 ### Why `id` matters
 
@@ -126,6 +127,22 @@ every bookmark. Setting `id` explicitly decouples the two.
 
 `type: none` still works against a registry that requires a token from an
 anonymous token service — see [How authentication is chosen](#how-authentication-is-chosen).
+
+### `registries[].catalog`
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `source` | string | `registry` | `registry` lists repositories with the registry's own `/v2/_catalog`. `github` lists container packages through the GitHub REST API (`api.github.com`) instead — for GHCR, whose `/v2/_catalog` returns every public package on GHCR. |
+| `owners` | list of strings | *(empty)* | Only with `source: github`. The GitHub users and organizations to list. Empty means the token's own user plus every organization it belongs to; set, it means exactly those owners and nothing else. Users and organizations are told apart automatically. |
+
+`source: github` needs the registry's credential — `auth.token` with
+`type: bearer`, or the password with `type: basic` — because GitHub's package
+API requires authentication even for public packages. A classic personal
+access token with `read:packages` is enough; add `read:org` so organizations
+are found when `owners` is empty. The token is sent to `api.github.com` only
+when this source is set. Nothing is detected from `url`: a GHCR pull-through
+mirror can take its list from GitHub too, while tags and images still come from
+the mirror.
 
 ---
 
@@ -309,20 +326,30 @@ registries:
   - id: ghcr
     name: GHCR
     url: https://ghcr.io
-    description: github.com/amaze-labs packages
+    description: packages of my-org
     pull_host: ghcr.io
     auth:
-      type: bearer
-      token_env: GHCR_TOKEN            # a classic PAT with read:packages
+      type: basic
+      username: ${GITHUB_USER}
+      password_env: GHCR_TOKEN         # a classic PAT with read:packages (+ read:org)
+    catalog:
+      source: github
+      owners: [my-org]                 # omit to list your user and all your organizations
 ```
 
-The token is presented directly *and* forwarded to GHCR's token service during
-the handshake, so private packages the PAT can see remain visible.
+The PAT is the password GHCR's token service checks during the handshake, so
+private packages it can see remain visible. Use `type: basic`: GHCR answers a
+PAT presented directly as a bearer token with `403` instead of a challenge, so
+no handshake takes place.
 
-GHCR does **not** implement `/v2/_catalog`. The catalog page will therefore be
-empty or return an error; repository and image URLs still work, so GHCR is
-useful here as a second entry you navigate into by URL rather than by browsing.
-`type: basic` with your GitHub username and the PAT as the password works too.
+GHCR's own `/v2/_catalog` answers, but with **every public package on GHCR**,
+not the ones the token belongs to — a catalog of strangers that stops at the
+50,000-entry cap long before reaching yours. `catalog.source: github` takes
+the list from the GitHub packages API instead: your user's packages (private
+ones included) and those of every organization the token belongs to, or only
+the `owners` you name. An organization the token cannot read — one enforcing
+SAML SSO the token is not authorized for, say — is skipped with a warning in
+the log rather than failing the whole catalog.
 
 ### Self-signed internal registry
 
@@ -434,7 +461,8 @@ Per registry, on every outbound request:
    challenge and issues a `GET` to the realm URL with `service` and one `scope`
    parameter per scope. Credentials are presented to the token service too:
    basic auth when a username or password is configured, otherwise the static
-   bearer token when one is (which is what makes GHCR and Gitea PATs work).
+   bearer token when one is (which is what makes Gitea PATs work; GHCR answers
+   a bearer PAT with `403` before any challenge, so it needs `type: basic`).
    Without either, the request is anonymous, which is exactly right for a
    public registry that still requires a token.
 4. **The original request is retried exactly once** with the returned token. A
@@ -508,9 +536,12 @@ Then work through:
 
 ### The catalog is empty, but images are definitely there
 
-- **The registry does not implement `/v2/_catalog`.** GHCR and Docker Hub do
-  not. The repository and image views still work if you navigate to them
-  directly; the catalog will not populate.
+- **The registry does not implement `/v2/_catalog`.** Docker Hub does not.
+  The repository and image views still work if you navigate to them directly;
+  the catalog will not populate.
+- **GHCR without `catalog.source: github`.** GHCR's catalog lists every public
+  package on GHCR, so yours are lost among strangers' — see
+  [GHCR with a personal access token](#ghcr-with-a-personal-access-token).
 - **The credentials can read repositories but not enumerate them.** Harbor
   returns only projects the account has access to; a token scoped to a single
   repository yields an empty catalog.

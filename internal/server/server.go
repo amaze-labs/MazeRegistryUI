@@ -69,6 +69,8 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 			CacheTTL:      r.CacheTTL,
 			UserAgent:     version.UserAgent(),
 			DeleteEnabled: r.DeleteEnabled,
+			CatalogSource: r.Catalog.Source,
+			CatalogOwners: r.Catalog.Owners,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("registry %q: %w", r.ID, err)

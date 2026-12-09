@@ -203,4 +203,13 @@ type Options struct {
 	CacheTTL      time.Duration
 	UserAgent     string
 	DeleteEnabled bool
+	// CatalogSource is where Catalog takes the repository list from: "" or
+	// "registry" for /v2/_catalog, "github" for the GitHub packages API.
+	CatalogSource string
+	// CatalogOwners limits a "github" catalog to these users and
+	// organizations. Empty means the token's user and all its organizations.
+	CatalogOwners []string
+	// GitHubAPI is the GitHub REST API base, https://api.github.com when
+	// empty. Tests point it at a fake.
+	GitHubAPI string
 }
