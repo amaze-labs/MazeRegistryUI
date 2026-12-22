@@ -16,10 +16,13 @@ import (
 
 // Layout is the data every page needs to draw the shell around itself.
 type Layout struct {
-	Title       string
-	UITitle     string
-	BasePath    string
-	Theme       string
+	Title    string
+	UITitle  string
+	BasePath string
+	Theme    string
+	// ThemeAuto lets theme.js follow the system preference: "auto" is
+	// configured and the visitor has not chosen.
+	ThemeAuto   bool
 	Asset       string
 	Version     string
 	Source      string

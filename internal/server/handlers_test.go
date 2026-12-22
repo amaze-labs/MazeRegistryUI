@@ -1346,6 +1346,18 @@ func TestThemeReturnBackslashIsNotAnOpenRedirect(t *testing.T) {
 	}
 }
 
+// The error page of a failed delete was answered to a POST: the toggle must not
+// send the visitor to that address with a GET.
+func TestThemeToggleOnAPostedPageReturnsToTheRegistry(t *testing.T) {
+	t.Parallel()
+
+	s, _ := newTestServer(t, testConfigYAML)
+	rec := postForm(t, s, "/r/other/delete", map[string]string{"csrf": "wrong"}, nil)
+	assertStatus(t, rec, http.StatusForbidden)
+	assertContains(t, body(t, rec), `name="return" value="/r/other"`, "the theme form")
+	assertContains(t, body(t, get(t, s, "/r/other?view=flat")), `name="return" value="/r/other?view=flat"`, "the theme form of a normal page")
+}
+
 // htmx would restore a snapshot of <body> on Back and run its scripts again,
 // registering every listener of app.js twice.
 func TestBackReloadsInsteadOfRestoringASnapshot(t *testing.T) {
@@ -1376,8 +1388,10 @@ func TestThemeCookieDrivesTheRenderedTheme(t *testing.T) {
 		cookie     string
 		configured string
 		want       string
+		auto       bool
 	}{
-		{name: "no cookie, auto config", cookie: "", configured: "auto", want: "dark"},
+		{name: "no cookie, auto config", cookie: "", configured: "auto", want: "dark", auto: true},
+		{name: "cookie wins over auto", cookie: "light", configured: "auto", want: "light"},
 		{name: "no cookie, light config", cookie: "", configured: "light", want: "light"},
 		{name: "cookie wins over config", cookie: "light", configured: "dark", want: "light"},
 		{name: "dark cookie", cookie: "dark", configured: "light", want: "dark"},
@@ -1393,7 +1407,12 @@ func TestThemeCookieDrivesTheRenderedTheme(t *testing.T) {
 			}
 			rec := do(t, s, req)
 			assertStatus(t, rec, http.StatusOK)
-			assertContains(t, body(t, rec), `data-theme="`+tc.want+`"`, "the rendered page")
+			html := body(t, rec)
+			assertContains(t, html, `data-theme="`+tc.want+`"`, "the rendered page")
+			// theme.js follows the system preference only where this is set.
+			if got := strings.Contains(html, " data-theme-auto"); got != tc.auto {
+				t.Errorf("data-theme-auto present = %v, want %v", got, tc.auto)
+			}
 		})
 	}
 }

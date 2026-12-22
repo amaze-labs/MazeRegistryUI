@@ -66,6 +66,16 @@
     }
   });
 
+  /* ---- theme toggle ---- */
+
+  // The server guessed the theme when it is "auto"; ask for the opposite of
+  // what is on screen, or the first click would change nothing.
+  doc.addEventListener("submit", function (ev) {
+    if (!ev.target.matches || !ev.target.matches("form.theme")) return;
+    var to = ev.target.querySelector("input[name=to]");
+    if (to) to.value = doc.documentElement.dataset.theme === "light" ? "dark" : "light";
+  });
+
   /* ---- client-side tag filter: text and kind ---- */
 
   function activeKind() {

@@ -324,8 +324,8 @@ when the binary does — which is exactly when the embedded files can have
 changed — there is no cache-invalidation problem to manage.
 
 **Client-side JavaScript** is three small files: `htmx.min.js`, `theme.js` (a
-pre-paint script that reads the theme cookie so there is no flash of the wrong
-theme) and `app.js` (copy buttons, the tag filter and kind chips, row
+pre-paint script that follows the system preference when the theme is `auto`
+and the visitor has not chosen, so there is no flash of the wrong theme) and `app.js` (copy buttons, the tag filter and kind chips, row
 selection and the keyboard — `/`, `j`/`k`, `enter`, `c` — the pull bar that
 follows the selected tag, pull by tag or digest, the "= 1.9.0" marker on
 moving tags once their digests are known, layer bar hover, delete

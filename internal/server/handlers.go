@@ -900,7 +900,7 @@ func (s *Server) handleTheme(w http.ResponseWriter, r *http.Request) {
 		Value:    to,
 		Path:     orSlash(s.cfg.Server.BasePath),
 		MaxAge:   int((365 * 24 * time.Hour).Seconds()),
-		HttpOnly: false, // the pre-paint script in the page reads it
+		HttpOnly: true, // only the server reads it
 		SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, s.safeReturn(r.PostFormValue("return")), http.StatusSeeOther)
@@ -962,17 +962,23 @@ func (s *Server) renderError(w http.ResponseWriter, r *http.Request, reg config.
 }
 
 func (s *Server) layout(r *http.Request, current config.Registry, title string) Layout {
+	theme, themeAuto := s.theme(r)
 	l := Layout{
 		Title:       title + " · " + s.cfg.UI.Title,
 		UITitle:     s.cfg.UI.Title,
 		BasePath:    s.cfg.Server.BasePath,
-		Theme:       s.theme(r),
+		Theme:       theme,
+		ThemeAuto:   themeAuto,
 		Asset:       s.asset,
 		Version:     version.Version,
 		Source:      version.Source,
 		FooterNote:  s.cfg.UI.FooterNote,
 		CurrentPath: joinPath(s.cfg.Server.BasePath, r.URL.RequestURI()),
 		Nonce:       nonceFrom(r.Context()),
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		// The theme toggle returns with a GET, which a POST route refuses.
+		l.CurrentPath = joinPath(s.cfg.Server.BasePath, "/r/"+current.ID)
 	}
 	if title == s.cfg.UI.Title {
 		l.Title = s.cfg.UI.Title
@@ -1002,17 +1008,18 @@ func (s *Server) layout(r *http.Request, current config.Registry, title string) 
 }
 
 // theme resolves the server-side theme hint. The cookie wins; otherwise the
-// configured default decides, and "auto" defers to the client script.
-func (s *Server) theme(r *http.Request) string {
+// configured default decides. auto reports that neither did: the client script
+// follows the system preference, and dark stands in without scripting.
+func (s *Server) theme(r *http.Request) (theme string, auto bool) {
 	if c, err := r.Cookie("mrui_theme"); err == nil {
 		if c.Value == "dark" || c.Value == "light" {
-			return c.Value
+			return c.Value, false
 		}
 	}
 	if s.cfg.UI.Theme == "auto" {
-		return "dark"
+		return "dark", true
 	}
-	return s.cfg.UI.Theme
+	return s.cfg.UI.Theme, false
 }
 
 // catalogUnauthorized explains a 401 on the catalog. It is usually not the
