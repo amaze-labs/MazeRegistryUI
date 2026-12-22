@@ -35,15 +35,15 @@ the UI (`make compose-down` removes it and its volume).
 
 ```bash
 make fmt           # gofmt -w .
-make lint          # go vet ./... plus a gofmt check that fails on diffs
+make lint          # go vet ./..., plus gofmt and go mod tidy checks that fail on diffs
 make test          # go test ./...
 make test-race     # go test -race ./...
 make cover         # coverage.out plus the total on stdout
 ```
 
 `make lint` and `make test` are the gate. CI (`.github/workflows/verify.yml`)
-runs the same three things — gofmt, `go vet`, `go test -race` — plus an image
-build and a smoke test of that image, so anything that passes locally passes
+runs the same things — gofmt, `go vet`, `go mod tidy -diff`, `go test -race` —
+plus an image build and a smoke test of that image, so anything that passes locally passes
 there.
 
 Run `make tidy` if you touched `go.mod`.

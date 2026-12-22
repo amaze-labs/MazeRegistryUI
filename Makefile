@@ -50,7 +50,7 @@ cover: ## Run tests with coverage, write coverage.out and print the total
 	go test -race -covermode=atomic -coverprofile=coverage.out ./...
 	@go tool cover -func=coverage.out | tail -n 1
 
-lint: ## Run go vet and fail if any file is not gofmt-formatted
+lint: ## Run go vet and fail on unformatted files or an untidy go.mod
 	go vet ./...
 	@unformatted="$$(gofmt -l . 2>/dev/null)"; \
 	if [ -n "$$unformatted" ]; then \
@@ -58,6 +58,7 @@ lint: ## Run go vet and fail if any file is not gofmt-formatted
 		echo "$$unformatted" | sed 's/^/  /'; \
 		exit 1; \
 	fi
+	go mod tidy -diff
 	@echo "lint: ok"
 
 fmt: ## Format all Go source

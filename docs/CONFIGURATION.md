@@ -271,7 +271,7 @@ ui:
   tag_page_size: 50
   default_registry: prod
   show_pull_command: true
-  footer_note: Questions? #platform on Slack.
+  footer_note: "Questions? #platform on Slack."
 
 registries:
   - id: prod

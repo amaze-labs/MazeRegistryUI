@@ -52,6 +52,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Check go.mod and go.sum are tidy
+        run: go mod tidy -diff
+
       - name: Test
         run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
 

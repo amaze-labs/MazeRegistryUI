@@ -382,13 +382,15 @@ which is what makes config validation cheap to run in CI or a pre-deploy step.
 
 ### `internal/config`
 
-`Load` → `Parse` → expand `${VAR}` → decode YAML with `KnownFields(true)` →
+`Load` → `Parse` → parse YAML → expand `${VAR}` in its scalars → decode with `KnownFields(true)` →
 apply defaults → resolve `*_env` secrets → `Validate`.
 
 Three decisions to preserve when editing:
 
-- **Environment expansion happens on the raw text**, before parsing, so a
-  `${VAR}` works in any string field rather than in a hand-picked few.
+- **Environment expansion happens on the parsed document**, on every scalar
+  before decoding, so a `${VAR}` works in any field rather than in a hand-picked
+  few. Not on the raw text: a secret may contain YAML metacharacters, and a
+  reference in a comment is not a reference.
 - **An unset variable with no fallback is a startup error.** Silently
   authenticating with an empty password is worse than refusing to start.
 - **`Validate` collects every error** with `errors.Join` rather than returning
