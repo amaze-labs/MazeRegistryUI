@@ -74,8 +74,8 @@ func TestWalkCatalogTerminatesOnAStuckCursor(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("the walker made %d requests, want 2: the second page repeats the cursor and must stop it", calls)
 	}
-	if len(got) != 4 {
-		t.Fatalf("walkCatalog collected %d names, want 4 (both pages before the repeat was noticed)", len(got))
+	if len(got) != 2 {
+		t.Fatalf("walkCatalog = %v, want each repository once although the page was served twice", got)
 	}
 }
 

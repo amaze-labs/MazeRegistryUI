@@ -412,6 +412,9 @@ type repoPage struct {
 	Short     string
 	Tint      string
 	Tags      []tagRowView
+	// Continued is set on the pages after the first, where no tags means the
+	// end of the list rather than an empty repository.
+	Continued bool
 	TagCount  int
 	Releases  int
 	Pre       int
@@ -469,7 +472,7 @@ func (s *Server) handleTagRows(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, s.explain(r, reg, err), http.StatusBadGateway)
 		return
 	}
-	page := &repoPage{Repo: repo}
+	page := &repoPage{Repo: repo, Continued: true}
 	s.fillTagRows(page, reg, repo, tags)
 	s.renderPartial(w, r, "tag_rows", page)
 }
@@ -660,7 +663,9 @@ func (s *Server) buildImagePage(reg config.Registry, repo, ref string, img *regi
 	if len(layers) == 0 && img.IsIndex {
 		if child := representativeChild(img); child != nil {
 			layers = child.Resolved.Layers
-			page.LayersFrom = child.Platform.String()
+			if plat, ok := childPlatform(child); ok {
+				page.LayersFrom = plat.String()
+			}
 			if page.Cfg == nil {
 				page.Cfg = child.Resolved.Config
 				if page.Cfg != nil {
@@ -679,12 +684,13 @@ func (s *Server) buildImagePage(reg config.Registry, repo, ref string, img *regi
 
 	bp := s.cfg.Server.BasePath
 	seen := map[string]bool{}
-	for _, c := range img.Children {
+	for i := range img.Children {
+		c := &img.Children[i]
 		plat := "unknown"
 		attestation := false
-		if c.Platform != nil {
-			plat = c.Platform.String()
-			attestation = c.Platform.OS == "unknown" || c.Platform.Architecture == "unknown"
+		if p, ok := childPlatform(c); ok {
+			plat = p.String()
+			attestation = isAttestation(p)
 		}
 		size := c.SizeTotal
 		if size == 0 {
@@ -787,6 +793,23 @@ func layerCSS(layers []layerView) template.CSS {
 	return template.CSS(b.String())
 }
 
+// childPlatform is the platform of an index child: the one its descriptor
+// names or, for an index pushed without them, the one in the child's config.
+func childPlatform(c *registry.IndexChild) (p registry.Platform, known bool) {
+	if c.Platform != nil {
+		return *c.Platform, true
+	}
+	if c.Resolved != nil && c.Resolved.Config != nil && c.Resolved.Config.OS != "" {
+		cfg := c.Resolved.Config
+		return registry.Platform{OS: cfg.OS, Architecture: cfg.Architecture, Variant: cfg.Variant}, true
+	}
+	return registry.Platform{}, false
+}
+
+func isAttestation(p registry.Platform) bool {
+	return p.OS == "unknown" || p.Architecture == "unknown"
+}
+
 // representativeChild picks the platform whose layers stand in for an index.
 // linux/amd64 is preferred because it is what most readers are comparing
 // against; otherwise the first child that resolved and is not an attestation.
@@ -794,13 +817,11 @@ func representativeChild(img *registry.Image) *registry.IndexChild {
 	var fallback *registry.IndexChild
 	for i := range img.Children {
 		c := &img.Children[i]
-		if c.Resolved == nil || len(c.Resolved.Layers) == 0 || c.Platform == nil {
+		plat, known := childPlatform(c)
+		if c.Resolved == nil || len(c.Resolved.Layers) == 0 || !known || isAttestation(plat) {
 			continue
 		}
-		if c.Platform.OS == "unknown" || c.Platform.Architecture == "unknown" {
-			continue
-		}
-		if c.Platform.OS == "linux" && c.Platform.Architecture == "amd64" {
+		if plat.OS == "linux" && plat.Architecture == "amd64" {
 			return c
 		}
 		if fallback == nil {

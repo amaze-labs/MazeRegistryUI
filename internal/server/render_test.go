@@ -213,11 +213,6 @@ func TestPagesRenderWithEmptyData(t *testing.T) {
 			path:  "/r/local/repo/app",
 		},
 		{
-			name:  "tag rows with no tags",
-			setup: func(f *fakeClient) { f.TagList["app"] = []string{} },
-			path:  "/x/tags/local/app",
-		},
-		{
 			name: "image with nothing but a digest",
 			setup: func(f *fakeClient) {
 				f.Imgs["app:latest"] = &registry.Image{Repository: "app", Reference: "latest", Digest: digestA}

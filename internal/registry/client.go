@@ -793,6 +793,9 @@ func (c *client) fetchManifest(ctx context.Context, repo, reference string) (*ma
 			"registry", c.opts.Name, "repository", repo,
 			"advertised", advertised, "computed", computed)
 	}
+	if isDigest(reference) && reference != computed {
+		return nil, fmt.Errorf("registry: the manifest served for %s in %s does not match its digest", reference, repo)
+	}
 	digest := computed
 
 	fetched := &manifestFetch{

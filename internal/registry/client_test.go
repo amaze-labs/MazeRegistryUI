@@ -1066,6 +1066,25 @@ func TestManifestDigestHeaderIsVerifiedAgainstTheBytes(t *testing.T) {
 	}
 }
 
+func TestManifestByDigestMustMatchItsBytes(t *testing.T) {
+	t.Parallel()
+
+	raw := imageManifest(t, MediaTypeOCIManifest,
+		testDescriptor{MediaType: MediaTypeOCIConfig, Digest: fakeDigest("c"), Size: 1})
+	other := fakeDigest("a different document entirely")
+
+	f := newFakeRegistry(t)
+	f.handle("/v2/app/manifests/"+other, func(w http.ResponseWriter, _ *http.Request) {
+		writeManifest(w, MediaTypeOCIManifest, raw, true)
+	})
+	c := newTestClient(t, f)
+	for range 2 { // the second time, a cached copy must not get through either
+		if _, err := c.Image(context.Background(), "app", other, false); err == nil || !strings.Contains(err.Error(), "does not match") {
+			t.Fatalf("Image by digest = %v, want an error: the bytes are another document", err)
+		}
+	}
+}
+
 func TestManifestNotFound(t *testing.T) {
 	t.Parallel()
 

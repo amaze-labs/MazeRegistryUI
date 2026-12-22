@@ -681,6 +681,16 @@ func TestTagRowsFragmentFailure(t *testing.T) {
 	assertContains(t, body(t, rec), "upstream exploded", "the fragment error")
 }
 
+func TestTagRowsFragmentEmptyLastPage(t *testing.T) {
+	t.Parallel()
+
+	// Without a Link header a full page only suggests that there is more.
+	s, fakes := newTestServer(t, testConfigYAML)
+	fakes["local"].TagList["app"] = nil
+	assertNotContains(t, body(t, get(t, s, "/x/tags/local/app?last=z")), "No tags in this repository", "the page after the last tag")
+	assertContains(t, body(t, get(t, s, "/r/local/repo/app")), "No tags in this repository", "a repository without tags")
+}
+
 func TestRepositoryNotFound(t *testing.T) {
 	t.Parallel()
 
@@ -796,6 +806,36 @@ func TestImagePageIndex(t *testing.T) {
 	assertContains(t, html, "linux/amd64", "the platform list")
 	// The layer breakdown is borrowed from a representative child.
 	assertContains(t, html, "ADD file:a in /", "the borrowed layer list")
+}
+
+func TestImagePageWithoutACreationDate(t *testing.T) {
+	t.Parallel()
+
+	s, fakes := newTestServer(t, testConfigYAML)
+	img := sampleImage("app", "1")
+	img.Config.Created = time.Time{}
+	fakes["local"].Imgs["app:1"] = img
+	fakes["local"].Imgs["app:2"] = sampleImage("app", "2")
+	assertNotContains(t, body(t, get(t, s, "/r/local/image/app?ref=1")), "<dt>Created</dt>", "an undated image")
+	assertContains(t, body(t, get(t, s, "/r/local/image/app?ref=2")), "<dt>Created</dt>", "a dated image")
+}
+
+// Some tools push an index whose descriptors carry no platform; the config of
+// each child still names it.
+func TestImagePageIndexWithoutPlatformDescriptors(t *testing.T) {
+	t.Parallel()
+
+	s, fakes := newTestServer(t, testConfigYAML)
+	idx := sampleIndex("app", "1")
+	idx.Children = idx.Children[:1]
+	idx.Children[0].Platform = nil
+	fakes["local"].Imgs["app:1"] = idx
+
+	html := body(t, get(t, s, "/r/local/image/app?ref=1"))
+	assertContains(t, html, ">linux/amd64</a>", "the platform list")
+	assertContains(t, html, "panel--layers", "the layer panel")
+	assertContains(t, html, "from the config blob", "the configuration panel")
+	assertNotContains(t, html, ">unknown</a>", "the platform list")
 }
 
 func TestImagePageErrors(t *testing.T) {

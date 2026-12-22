@@ -180,6 +180,9 @@ func hubList[T any](ctx context.Context, c *client, path string) ([]T, error) {
 			next = c.apiNext(*doc.Next)
 		}
 	}
+	if next != "" {
+		c.log.Warn("registry: Docker Hub listing truncated", "registry", c.opts.Name, "url", sanitiseURL(next), "pages", maxDockerHubPages)
+	}
 	return out, nil
 }
 

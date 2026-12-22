@@ -12,7 +12,7 @@
   </div>
   <dl class="stats">
     <div><dt>Size</dt><dd>{{bytes .Img.TotalSize}}</dd></div>
-    {{if .Created}}<div><dt>Created</dt><dd><time datetime="{{iso .Created}}" title="{{full .Created}}">{{since .Created}}</time></dd></div>{{end}}
+    {{if not .Created.IsZero}}<div><dt>Created</dt><dd><time datetime="{{iso .Created}}" title="{{full .Created}}">{{since .Created}}</time></dd></div>{{end}}
     <div><dt>{{if .Img.IsIndex}}Platforms{{else}}Layers{{end}}</dt><dd>{{if .Img.IsIndex}}{{len .Platforms}}{{else}}{{len .Img.Layers}}{{end}}</dd></div>
     {{if and (not .Img.IsIndex) .Platforms}}<div><dt>Platform</dt><dd>{{index .Platforms 0}}</dd></div>{{end}}
   </dl>
@@ -104,7 +104,7 @@
       {{if .Cfg.ExposedPorts}}<dt>Ports</dt><dd>{{range .Cfg.ExposedPorts}}<span class="chip">{{.}}</span>{{end}}</dd>{{end}}
       {{if .Cfg.Volumes}}<dt>Volumes</dt><dd>{{range .Cfg.Volumes}}<span class="chip">{{.}}</span>{{end}}</dd>{{end}}
       {{if .Cfg.Author}}<dt>Author</dt><dd>{{.Cfg.Author}}</dd>{{end}}
-      {{if .Created}}<dt>Created</dt><dd>{{full .Created}} · {{since .Created}}</dd>{{end}}
+      {{if not .Created.IsZero}}<dt>Created</dt><dd>{{full .Created}} · {{since .Created}}</dd>{{end}}
     </dl>
   </section>
 

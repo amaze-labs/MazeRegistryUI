@@ -166,6 +166,9 @@ func githubList[T any](ctx context.Context, c *client, path string) ([]T, error)
 		out = append(out, items...)
 		next = c.linkNext(link)
 	}
+	if next != "" {
+		c.log.Warn("registry: GitHub listing truncated", "registry", c.opts.Name, "url", sanitiseURL(next), "pages", maxGitHubPages)
+	}
 	return out, nil
 }
 

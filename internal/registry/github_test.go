@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -381,5 +383,27 @@ func TestGitHubCatalogMissingOwnerIsSkipped(t *testing.T) {
 	}
 	if got, want := repoNames(page), []string{"team/web"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Catalog = %v, want %v", got, want)
+	}
+}
+
+func TestTruncatedGitHubListingIsLogged(t *testing.T) {
+	t.Parallel()
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", `<`+srv.URL+r.URL.Path+`>; rel="next"`)
+		_, _ = w.Write([]byte(`[{"name":"app"}]`))
+	}))
+	t.Cleanup(srv.Close)
+
+	var log strings.Builder
+	c := newTestClient(t, newFakeRegistry(t), func(o *Options) { o.CatalogSource, o.CatalogAPI = CatalogSourceGitHub, srv.URL })
+	c.log = slog.New(slog.NewTextHandler(&log, nil))
+	items, err := githubList[githubPackage](context.Background(), c, "/user/packages")
+	if err != nil || len(items) != maxGitHubPages {
+		t.Fatalf("listing = %d items, %v, want the first %d pages", len(items), err, maxGitHubPages)
+	}
+	if !strings.Contains(log.String(), "truncated") {
+		t.Fatalf("log = %q, want a warning that the listing is truncated", log.String())
 	}
 }

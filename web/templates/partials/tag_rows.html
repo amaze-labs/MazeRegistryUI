@@ -1,9 +1,10 @@
 {{define "tag_rows"}}
-{{- if not .Tags}}
+{{- if not .Tags}}{{if not .Continued}}
 <li class="empty">
   <p class="empty__title">No tags in this repository</p>
   <p class="empty__body">The repository exists but every tag has been removed, or the manifests were deleted without a garbage collection run.</p>
 </li>
+{{- end}}
 {{- else}}
 {{- range .Tags}}
 <li class="row tagrow" data-filter-key="{{.Tag}}" data-kind="{{.Kind}}" data-tag="{{.Tag}}" data-href="{{.Href}}"

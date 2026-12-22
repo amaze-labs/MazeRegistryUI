@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -411,5 +413,26 @@ func TestDockerHubCredentialsNeedBasicAuth(t *testing.T) {
 	}
 	if n := api.countPath("/v2/auth/token"); n != 0 {
 		t.Errorf("logged in %d times with auth.type none, want 0", n)
+	}
+}
+
+func TestTruncatedDockerHubListingIsLogged(t *testing.T) {
+	t.Parallel()
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"next":"` + srv.URL + r.URL.Path + `","results":[{"name":"app"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	var log strings.Builder
+	c := newTestClient(t, newFakeRegistry(t), func(o *Options) { o.CatalogSource, o.CatalogAPI = CatalogSourceDockerHub, srv.URL })
+	c.log = slog.New(slog.NewTextHandler(&log, nil))
+	items, err := hubList[hubRepository](context.Background(), c, "/v2/x")
+	if err != nil || len(items) != maxDockerHubPages {
+		t.Fatalf("listing = %d items, %v, want the first %d pages", len(items), err, maxDockerHubPages)
+	}
+	if !strings.Contains(log.String(), "truncated") {
+		t.Fatalf("log = %q, want a warning that the listing is truncated", log.String())
 	}
 }

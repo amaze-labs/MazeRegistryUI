@@ -175,7 +175,8 @@ with the Docker Hub API: one paginated list per namespace, anonymous unless a
 username and personal access token are configured, in which case they are
 exchanged for a short-lived API token (cached until shortly before its `exp`).
 Anonymous listing stops after 100 entries per namespace; the truncated
-namespace is kept rather than dropped. `catalog.source: gitlab`
+namespace is kept rather than dropped. So is a GitHub or Docker Hub list longer
+than 100 pages, with a warning in the log. `catalog.source: gitlab`
 (`internal/registry/gitlab.go`) asks `/api/v4` on `catalog.api_url` for the
 registry repositories of each group or project (a path is tried as a group,
 then — only on `404` — as a project), or of the user's groups and owned
@@ -416,7 +417,8 @@ product decision:
   share base layers; summing per platform would inflate the total several-fold.
 - **The digest is taken from the manifest bytes** when the registry does not
   send `Docker-Content-Digest`, or sends one that is not a valid sha256 — the
-  bytes are the authority.
+  bytes are the authority. A manifest requested BY digest whose bytes do not
+  match it is refused.
 - **A missing or unreadable config blob is not fatal.** It is extra detail; an
   image whose config cannot be read is still worth showing.
 - **BuildKit attestation children** (`unknown/unknown`) are kept in the child

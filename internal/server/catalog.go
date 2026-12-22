@@ -209,6 +209,9 @@ func walkCatalog(ctx context.Context, client registry.Client, pageSize int) ([]s
 			return all, nil
 		}
 		for _, r := range page.Repositories {
+			if seen[r.Name] {
+				continue // a registry that ignores the cursor repeats itself
+			}
 			seen[r.Name] = true
 			all = append(all, r.Name)
 			if len(all) >= maxCatalogEntries {
