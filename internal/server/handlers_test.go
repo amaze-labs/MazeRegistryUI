@@ -729,6 +729,13 @@ func TestRegistryHealthFragment(t *testing.T) {
 			t.Fatalf("the registry was pinged %d times, want 1: the result is cached", pings)
 		}
 	})
+
+	t.Run("an abandoned probe is not cached", func(t *testing.T) {
+		s, fakes := newTestServer(t, testConfigYAML)
+		fakes["local"].PingFn = func(ctx context.Context) error { return ctx.Err() }
+		do(t, s, httptest.NewRequest(http.MethodGet, "/x/health/local", nil).WithContext(cancelledContext()))
+		assertContains(t, body(t, get(t, s, "/x/health/local")), "dot--ok", "the next visitor's health dot")
+	})
 }
 
 // --- image page -------------------------------------------------------------

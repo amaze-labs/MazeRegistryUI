@@ -848,7 +848,10 @@ func (s *Server) handleRegistryHealth(w http.ResponseWriter, r *http.Request) {
 		} else {
 			st = healthState{State: "ok", Message: "Reachable"}
 		}
-		s.health.set(reg.ID, st)
+		// A probe the visitor abandoned says nothing about the registry.
+		if r.Context().Err() == nil {
+			s.health.set(reg.ID, st)
+		}
 	}
 	s.renderPartial(w, r, "health_dot", st)
 }

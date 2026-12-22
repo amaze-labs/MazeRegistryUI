@@ -197,7 +197,8 @@ requests into one — and token endpoints are exactly what registries rate-limit
 
 `healthCache` in `server.go` remembers each registry's reachability for 30
 seconds so every page load does not re-probe every endpoint. The probes are
-also staggered client-side (`HealthDelay`, 120 ms apart) so they do not all
+not cached when the visitor left before the answer, which says nothing about
+the registry, and are staggered client-side (`HealthDelay`, 120 ms apart) so they do not all
 fire in the same millisecond.
 
 ---

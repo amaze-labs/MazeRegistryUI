@@ -101,6 +101,14 @@ func (c *catalogCache) List(ctx context.Context, id string, client registry.Clie
 	// Stamp the result when the walk ends: a slow walk must not eat into the
 	// TTL or the back-off it starts.
 	now = c.now()
+	if err != nil && ctx.Err() != nil {
+		// The visitor left, which says nothing about the registry: caching it
+		// would show "context canceled" to everyone else. The next request walks.
+		if e.repos != nil {
+			return e.repos, nil
+		}
+		return nil, err
+	}
 	if err != nil {
 		// Serve a stale list rather than an error page when we have one: a
 		// momentarily unreachable registry should not blank the screen.
@@ -176,7 +184,8 @@ func (c *catalogCache) Invalidate(id string) {
 // header looks exactly the same. So such a page is followed by one more
 // request after its last item: an empty answer settles it, and so does an
 // error or an answer that ignored the cursor (it starts with a name already
-// collected) — the walk then ends where it would have ended anyway.
+// collected) — the walk then ends where it would have ended anyway. A probe
+// cut short because the caller left settles nothing, and is an error.
 func walkCatalog(ctx context.Context, client registry.Client, pageSize int) ([]string, error) {
 	if pageSize <= 0 {
 		pageSize = 100
@@ -190,7 +199,7 @@ func walkCatalog(ctx context.Context, client registry.Client, pageSize int) ([]s
 	for {
 		page, err := client.Catalog(ctx, pageSize, last)
 		if err != nil {
-			if probing {
+			if probing && ctx.Err() == nil {
 				return all, nil
 			}
 			return nil, err

@@ -693,3 +693,84 @@ func TestCatalogListFallsBackWhenThePageSizeIsRejected(t *testing.T) {
 		t.Fatalf("List = %v with page sizes %v, want team/api asked at %d then 50", got, sizes, catalogWalkPageSize)
 	}
 }
+
+// --- cancelled requests -------------------------------------------------------
+
+// ctxAwareCatalog answers like a healthy registry, unless the request was
+// abandoned.
+func ctxAwareCatalog(names ...string) func(context.Context, int, string) (*registry.CatalogPage, error) {
+	return func(ctx context.Context, _ int, last string) (*registry.CatalogPage, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("registry: GET: %w", err)
+		}
+		page := &registry.CatalogPage{}
+		if last == "" {
+			for _, n := range names {
+				page.Repositories = append(page.Repositories, registry.Repository{Name: n})
+			}
+		}
+		return page, nil
+	}
+}
+
+func cancelledContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+func TestCatalogCacheDoesNotKeepACancelledFirstWalk(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeClient()
+	f.CatalogFn = ctxAwareCatalog("team/api")
+	c := newCatalogCache(nil)
+
+	if _, err := c.List(cancelledContext(), "local", f, 10, time.Hour); err == nil {
+		t.Fatal("List succeeded on a cancelled context")
+	}
+	got, err := c.List(context.Background(), "local", f, 10, time.Hour)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("List after an abandoned request = %v, %v, want the catalog", got, err)
+	}
+}
+
+func TestCatalogCacheDoesNotBackOffAfterACancelledRefresh(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeClient()
+	f.CatalogFn = ctxAwareCatalog("a")
+	c := newCatalogCache(nil)
+	now := time.Now()
+	c.now = func() time.Time { return now }
+	if _, err := c.List(context.Background(), "local", f, 10, time.Minute); err != nil {
+		t.Fatalf("the warm-up List failed: %v", err)
+	}
+
+	f.CatalogFn = ctxAwareCatalog("a", "b")
+	now = now.Add(2 * time.Minute)
+	if got, err := c.List(cancelledContext(), "local", f, 10, time.Minute); err != nil || len(got) != 1 {
+		t.Fatalf("List on a cancelled refresh = %v, %v, want the stale list", got, err)
+	}
+	got, err := c.List(context.Background(), "local", f, 10, time.Minute)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("List = %v, %v, want a refresh right after the abandoned one", got, err)
+	}
+}
+
+func TestWalkCatalogCancelledProbeIsNotTheEnd(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	f := newFakeClient()
+	f.CatalogFn = func(ctx context.Context, _ int, last string) (*registry.CatalogPage, error) {
+		if last != "" {
+			cancel()
+			return nil, ctx.Err()
+		}
+		return &registry.CatalogPage{Repositories: []registry.Repository{{Name: "a"}}}, nil
+	}
+	if got, err := walkCatalog(ctx, f, 10); !errors.Is(err, context.Canceled) {
+		t.Fatalf("walkCatalog = %v, %v, want context.Canceled: the list may be incomplete", got, err)
+	}
+}
