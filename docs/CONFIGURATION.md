@@ -364,9 +364,10 @@ registries:
 ```
 
 The PAT is the password GHCR's token service checks during the handshake, so
-private packages it can see remain visible. Use `type: basic`: GHCR answers a
-PAT presented directly as a bearer token with `403` instead of a challenge, so
-no handshake takes place.
+private packages it can see remain visible. `type: bearer` with the PAT as
+`token` works too, at the cost of one extra request per repository: GHCR
+answers a PAT presented directly with a bare `403`, so the client asks once
+more without credentials to get the challenge.
 
 GHCR's own `/v2/_catalog` answers, but with **every public package on GHCR**,
 not the ones the token belongs to — a catalog of strangers that stops at the
@@ -526,12 +527,16 @@ Per registry, on every outbound request:
      `401` is final and surfaces as *"The registry rejected the configured
      credentials."*
    - A `Bearer` challenge → the token handshake below runs.
+
+   With `type: bearer`, a `403` to a read is not final yet: GHCR refuses a PAT
+   that way without offering a challenge. The request is repeated once without
+   credentials, and a `Bearer` challenge in that answer starts the handshake.
+   Any other answer leaves the `403` standing.
 3. **The token handshake** takes `realm`, `service` and `scope` from the
    challenge and issues a `GET` to the realm URL with `service` and one `scope`
    parameter per scope. Credentials are presented to the token service too:
    basic auth when a username or password is configured, otherwise the static
-   bearer token when one is (which is what makes Gitea PATs work; GHCR answers
-   a bearer PAT with `403` before any challenge, so it needs `type: basic`).
+   bearer token when one is (which is what makes Gitea and GHCR PATs work).
    Without either, the request is anonymous, which is exactly right for a
    public registry that still requires a token.
 4. **The original request is retried exactly once** with the returned token. A

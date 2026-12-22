@@ -355,6 +355,14 @@ func (c *client) do(ctx context.Context, method, rawURL, accept string) (*http.R
 	if err != nil {
 		return nil, err
 	}
+	if resp.StatusCode == http.StatusForbidden && method == http.MethodGet && c.staticBearer() {
+		// GHCR refuses a PAT presented directly with a bare 403, although its
+		// token service accepts the same PAT.
+		if anonymous := c.anonymousChallenge(ctx, rawURL, accept); anonymous != nil {
+			drain(resp)
+			resp = anonymous
+		}
+	}
 	if resp.StatusCode != http.StatusUnauthorized {
 		return resp, nil
 	}
@@ -378,9 +386,34 @@ func (c *client) do(ctx context.Context, method, rawURL, accept string) (*http.R
 	return c.send(ctx, method, rawURL, accept, token)
 }
 
+// anonymousChallenge repeats a GET without credentials and returns the answer
+// when it is a 401 with a bearer challenge, or nil for anything else: public
+// content served to nobody in particular would hide that the configured
+// credentials were refused.
+func (c *client) anonymousChallenge(ctx context.Context, rawURL, accept string) *http.Response {
+	resp, err := c.sendAs(ctx, http.MethodGet, rawURL, accept, func(*http.Request) {})
+	if err != nil {
+		return nil
+	}
+	if _, ok := bearerChallenge(resp.Header.Values("Www-Authenticate")); ok && resp.StatusCode == http.StatusUnauthorized {
+		return resp
+	}
+	drain(resp)
+	return nil
+}
+
 // send issues a single request. A non-empty bearer overrides the statically
 // configured credentials.
 func (c *client) send(ctx context.Context, method, rawURL, accept, bearer string) (*http.Response, error) {
+	authorise := c.applyStaticAuth
+	if bearer != "" {
+		authorise = func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+bearer) }
+	}
+	return c.sendAs(ctx, method, rawURL, accept, authorise)
+}
+
+// sendAs issues a single request with the credentials authorise attaches.
+func (c *client) sendAs(ctx context.Context, method, rawURL, accept string, authorise func(*http.Request)) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("registry: building %s %s: %w", method, sanitiseURL(rawURL), err)
@@ -389,11 +422,7 @@ func (c *client) send(ctx context.Context, method, rawURL, accept, bearer string
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
-	if bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
-	} else {
-		c.applyStaticAuth(req)
-	}
+	authorise(req)
 
 	started := time.Now()
 	resp, err := c.hc.Do(req)

@@ -820,3 +820,65 @@ func cancelledCtx() context.Context {
 	cancel()
 	return ctx
 }
+
+// GHCR answers a PAT presented as a bearer token with a 403 and no challenge.
+func TestBearerRefusedWithoutAChallengeStillNegotiates(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T, anonymous http.HandlerFunc) (*fakeRegistry, *tokenServer, *client) {
+		f := newFakeRegistry(t)
+		ts := newTokenServer(t, "issued", 300)
+		if anonymous == nil {
+			anonymous = bearerGate(ts.srv.URL, "fake", "repository:app:pull", "issued", nil)
+		}
+		f.handle("/v2/app/tags/list", func(w http.ResponseWriter, r *http.Request) {
+			switch r.Header.Get("Authorization") {
+			case "Bearer issued":
+				_, _ = w.Write([]byte(`{"tags":["1.0"]}`))
+			case "":
+				anonymous(w, r)
+			default:
+				w.WriteHeader(http.StatusForbidden)
+			}
+		})
+		c := newTestClient(t, f, func(o *Options) { o.Auth = AuthConfig{Type: "bearer", Token: "pat"} })
+		return f, ts, c
+	}
+
+	t.Run("the challenge is fetched anonymously", func(t *testing.T) {
+		t.Parallel()
+		_, ts, c := setup(t, nil)
+		page, err := c.Tags(context.Background(), "app", 10, "")
+		if err != nil || len(page.Tags) != 1 {
+			t.Fatalf("Tags = %v, %v, want one tag through the handshake", page, err)
+		}
+		if got := ts.lastAuth(); got != "Bearer pat" {
+			t.Fatalf("the token service saw %q, want the PAT", got)
+		}
+	})
+
+	t.Run("no challenge either: the 403 stands", func(t *testing.T) {
+		t.Parallel()
+		_, _, c := setup(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"tags":["public"]}`)) })
+		if page, err := c.Tags(context.Background(), "app", 10, ""); !errors.Is(err, ErrUnauthorized) {
+			t.Fatalf("Tags = %v, %v, want ErrUnauthorized", page, err)
+		}
+	})
+
+	t.Run("a delete is never repeated anonymously", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeRegistry(t)
+		path := "/v2/app/manifests/" + fakeDigest("x")
+		f.handle(path, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) })
+		c := newTestClient(t, f, func(o *Options) {
+			o.Auth = AuthConfig{Type: "bearer", Token: "pat"}
+			o.DeleteEnabled = true
+		})
+		if err := c.DeleteManifest(context.Background(), "app", fakeDigest("x")); !errors.Is(err, ErrUnauthorized) {
+			t.Fatalf("DeleteManifest = %v, want ErrUnauthorized", err)
+		}
+		if n := f.countPath(path); n != 1 {
+			t.Fatalf("the delete was sent %d times, want once", n)
+		}
+	})
+}

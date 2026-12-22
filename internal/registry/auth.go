@@ -74,6 +74,11 @@ func (c *client) applyStaticAuth(req *http.Request) {
 	}
 }
 
+// staticBearer reports whether requests present a configured bearer token.
+func (c *client) staticBearer() bool {
+	return strings.EqualFold(strings.TrimSpace(c.opts.Auth.Type), "bearer") && c.opts.Auth.Token != ""
+}
+
 // bearerChallenge picks the Bearer challenge out of the WWW-Authenticate
 // header values of a 401 response, if the registry offered one.
 func bearerChallenge(values []string) (authChallenge, bool) {
