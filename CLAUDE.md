@@ -16,7 +16,7 @@ The deep reference is `docs/ARCHITECTURE.md` (request path, caches, templates, s
 - `cmd/mazeregistryui/` — flags (`-config`, `-check`, `-version`, `-log-format`), logger, signal handling. Thin; keep it that way.
 - `internal/config/` — schema, defaults (`applyDefaults`), `${VAR}` expansion on the raw text, `KnownFields(true)` decoding, `Validate` (collects every error with `errors.Join`).
 - `internal/registry/` — the OCI Distribution v1.1 client: `types.go` (the `Client` interface, sentinel errors, display model), `client.go`, `manifest.go`, `auth.go` (`WWW-Authenticate` scanner + token cache), `cache.go` (bounded TTL/LRU), `github.go` (the GHCR catalog from the GitHub packages API), `dockerhub.go` (the Docker Hub catalog from the Hub API), `gitlab.go` (the GitLab catalog from the GitLab API), `catalogapi.go` (what they share). No dependency on `server`.
-- `internal/server/` — routing (`server.go`), one handler per route plus its view model (`handlers.go`), catalog index (`catalog.go`), templates (`render.go`), security headers / CSRF / access log (`middleware.go`), humanisers (`humanize.go`).
+- `internal/server/` — routing (`server.go`), one handler per route plus its view model (`handlers.go`), view helpers for layer strips, tags and namespaces (`views.go`), catalog index (`catalog.go`), templates (`render.go`), security headers / CSRF / access log (`middleware.go`), response compression (`compress.go`), humanisers (`humanize.go`).
 - `internal/version/` — build metadata injected with `-ldflags -X`.
 - `web/templates/` — `base.html` plus one file per page, each defining a `content` block; `partials/` for everything HTMX asks for directly. `web/static/` — the embedded assets.
 - `deploy/config.yaml` — the example config for the compose stack. `compose.yaml` (local demo: registry + UI built from source), `compose.prod.yaml` (published image, external registries).
@@ -25,7 +25,7 @@ The deep reference is `docs/ARCHITECTURE.md` (request path, caches, templates, s
 
 ## Working on this repository
 
-The same rules, for humans, are in `CONTRIBUTING.md`.
+`CONTRIBUTING.md` covers commit format, pull requests, screenshots and licensing for human contributors. The co-author trailer and rules 2–4 (issues, privacy, assignment) are written only here.
 
 1. **Commit messages**: conventional commits, lower-case imperative subject, scope where it helps (`cmd`, `config`, `registry`, `server`, `ui`, `web`), with this co-author trailer:
        Co-authored-by: Claude <noreply@anthropic.com>
@@ -65,7 +65,7 @@ The same rules, for humans, are in `CONTRIBUTING.md`.
 
 - **One template set per page**, because every page defines `content`; a separate `_partials` set serves HTMX. Partials must be self-contained — one that reads `base`'s data breaks the moment HTMX requests it directly. Fragment routes live under `/x/` and render with `renderPartial`.
 - **Every URL goes through `joinPath(basePath, …)` or the `url` / `asset` template funcs.** A hard-coded path breaks every `server.base_path` deployment.
-- **Template funcs stay few** (`url`, `asset`, `bytes`, `since`, `full`, `short`, `dict`). Anything awkward in a template belongs in the handler, as a named, tested function building a view struct.
+- **Template funcs stay few** (`templateFuncs` in `render.go`): URL helpers, humanisers and tiny string, number and map helpers. Anything awkward in a template belongs in the handler, as a named, tested function building a view struct.
 - **Caching**: digest-addressed content is immutable (`immutableTTL`, 1 h); tag- or name-addressed content uses `opts.CacheTTL`. Set the entry's repo scope so a deletion invalidates it. Cached values are shared — clone before sorting or filtering.
 - **Anything that fans out** over tags or index children goes through a semaphore (`perRegistryConcurrency`, `maxChildConcurrency`). Unbounded parallelism against a registry is how you get rate-limited.
 - **Tag ordering**: the registry's own order sets the pagination cursor BEFORE the natural display sort (`latest` first) rearranges the page — don't swap those steps.
