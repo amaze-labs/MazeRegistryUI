@@ -25,14 +25,14 @@
 {{end}}
 
 {{define "tag_row"}}
-<li class="row tagrow{{if .Sum.Err}} is-degraded{{end}}" data-filter-key="{{.Tag}}" data-kind="{{.Kind}}" data-tag="{{.Tag}}" data-href="{{.Href}}"{{if .Sum.Digest}} data-digest="{{.Sum.Digest}}"{{end}}>
+<li class="row tagrow{{if .Err}} is-degraded{{end}}" data-filter-key="{{.Tag}}" data-kind="{{.Kind}}" data-tag="{{.Tag}}" data-href="{{.Href}}"{{if .Sum.Digest}} data-digest="{{.Sum.Digest}}"{{end}}>
   <span class="c c--tagname">
     <a class="row__link" href="{{.Href}}">{{.Tag}}</a>
     {{if .Sum.IsIndex}}<span class="chip chip--index" title="Multi-platform image index">index</span>{{end}}
     <span class="alias" aria-live="off"></span>
   </span>
-  {{- if .Sum.Err}}
-  <span class="c c--plat"><span class="chip chip--err" title="{{.Sum.Err}}">unreadable</span></span>
+  {{- if .Err}}
+  <span class="c c--plat"><span class="chip chip--err" title="{{.Err}}">unreadable</span></span>
   <span class="c c--strip"><span class="dash">—</span></span><span class="c c--size dash">—</span><span class="c c--when dash">—</span><span class="c c--digest dash">—</span>
   {{- else}}
   <span class="c c--plat">

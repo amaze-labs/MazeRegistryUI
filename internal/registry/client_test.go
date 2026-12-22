@@ -1554,8 +1554,8 @@ func TestTagSummary(t *testing.T) {
 	if sum == nil {
 		t.Fatal("TagSummary returned nil; it must always return a row")
 	}
-	if sum.Err != "" {
-		t.Fatalf("TagSummary reported an error: %s", sum.Err)
+	if sum.Err != nil {
+		t.Fatalf("TagSummary reported an error: %v", sum.Err)
 	}
 	if !sum.IsIndex {
 		t.Error("IsIndex is false for an index")
@@ -1589,8 +1589,8 @@ func TestTagSummarySinglePlatform(t *testing.T) {
 
 	c := newTestClient(t, f)
 	sum := c.TagSummary(context.Background(), "app", "solo")
-	if sum.Err != "" {
-		t.Fatalf("TagSummary reported an error: %s", sum.Err)
+	if sum.Err != nil {
+		t.Fatalf("TagSummary reported an error: %v", sum.Err)
 	}
 	if sum.IsIndex {
 		t.Error("IsIndex is true for a single-platform manifest")
@@ -1622,7 +1622,7 @@ func TestTagSummaryOnFailure(t *testing.T) {
 			if sum == nil {
 				t.Fatal("TagSummary returned nil; it must always return a row")
 			}
-			if sum.Err == "" {
+			if sum.Err == nil {
 				t.Fatalf("TagSummary(%q,%q).Err is empty, want a message", tc.repo, tc.tag)
 			}
 			if sum.Name != tc.tag {

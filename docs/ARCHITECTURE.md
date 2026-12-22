@@ -349,7 +349,7 @@ air-gapped and what makes the strict CSP below possible.
 | Credential stripping on redirect | `stripAuthOnHostChange` | Registries redirect blob downloads to object storage. The `Authorization` header is dropped, for the rest of the chain, once a redirect crosses hosts or downgrades from https, so a registry credential is never handed to a third party. Redirects are capped at 10. |
 | Response size limits | `client.go` | Manifests and config blobs 8 MiB, token responses 1 MiB, error documents 64 KiB. A registry is a remote system that can be slow, broken or hostile; nothing is read without a ceiling. |
 | Panic isolation | `recoverPanic` | One broken request returns a 500 instead of taking the process down. |
-| Errors are translated | `friendlyError` | Known error classes become operator-readable sentences; anything else is passed through, already sanitised. |
+| Errors are translated | `friendlyError` | Known error classes become operator-readable sentences without addresses, since the UI may reach a registry at one its users should not see; URLs in anything else are hidden. The full error goes to the log (`Server.explain`, and `catalogCache` for listings). |
 
 Two things it deliberately does **not** do: there is no user authentication
 (put an authenticating proxy in front if you need one — see

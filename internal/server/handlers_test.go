@@ -4,12 +4,16 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	htmlpkg "html"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -623,7 +627,7 @@ func TestTagRowFragment(t *testing.T) {
 	t.Run("degraded row", func(t *testing.T) {
 		s, fakes := newTestServer(t, testConfigYAML)
 		fakes["local"].SummaryFn = func(_ context.Context, _, tag string) *registry.TagSummary {
-			return &registry.TagSummary{Name: tag, Err: "manifest unreadable"}
+			return &registry.TagSummary{Name: tag, Err: errors.New("manifest unreadable")}
 		}
 		rec := get(t, s, "/x/tag/local/app?t=broken")
 		assertStatus(t, rec, http.StatusOK)
@@ -968,8 +972,17 @@ func TestFriendlyError(t *testing.T) {
 		{name: "nil", err: nil, want: ""},
 		{name: "unauthorized", err: fmt.Errorf("wrapped: %w", registry.ErrUnauthorized), want: "The registry rejected the configured credentials."},
 		{name: "not found", err: registry.ErrNotFound, want: "The registry returned 404 for this request."},
-		{name: "delete denied", err: registry.ErrDeleteDenied, want: "Deletion is not enabled for this registry."},
+		{name: "delete denied", err: registry.ErrDeleteDenied, want: "Deletion is disabled on the registry itself. Distribution needs REGISTRY_STORAGE_DELETE_ENABLED=true and a restart."},
 		{name: "anything else is passed through", err: errors.New("dial tcp: refused"), want: "dial tcp: refused"},
+		{name: "a status keeps the registry's explanation",
+			err:  &registry.StatusError{Method: "GET", URL: "http://registry.internal:5000/v2/", StatusCode: 503, Code: "UNAVAILABLE", Message: "maintenance"},
+			want: "The server answered 503 Service Unavailable: maintenance."},
+		{name: "a status without a message", err: &registry.StatusError{StatusCode: 500}, want: "The server answered 500 Internal Server Error."},
+		{name: "timeout", err: &neturl.Error{Op: "Get", URL: "http://registry.internal:5000", Err: context.DeadlineExceeded}, want: "The registry did not answer in time."},
+		{name: "unknown host", err: &neturl.Error{Op: "Get", URL: "http://registry.internal:5000", Err: &net.DNSError{Name: "registry.internal", IsNotFound: true}}, want: "The registry's host name could not be resolved."},
+		{name: "bad certificate", err: &neturl.Error{Op: "Get", URL: "https://registry.internal", Err: &tls.CertificateVerificationError{Err: errors.New("x")}}, want: "The registry's TLS certificate could not be verified."},
+		{name: "no connection", err: &neturl.Error{Op: "Get", URL: "http://registry.internal:5000", Err: errors.New("dial tcp 192.0.2.1:5000: refused")}, want: "The registry could not be reached."},
+		{name: "an address in any other error is hidden", err: errors.New("registry: decoding http://registry.internal:5000/token: bad"), want: "registry: decoding (address hidden): bad"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -979,6 +992,55 @@ func TestFriendlyError(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The page must not show the address the server uses for a registry, and the log
+// must have it.
+func TestRegistryErrorsKeepAddressesInTheLog(t *testing.T) {
+	t.Parallel()
+
+	const internal = "registry.internal"
+	failure := fmt.Errorf("registry: GET http://%s:5000/v2/: %w", internal,
+		&neturl.Error{Op: "Get", URL: "http://" + internal + ":5000/v2/", Err: errors.New("connection refused")})
+
+	for _, path := range []string{
+		"/r/local", "/r/local/repo/app", "/r/local/image/app?ref=1", "/x/health/local",
+		"/x/reporow/local/app", "/x/tags/local/app?last=a", "/x/tag/local/app?t=1", "/x/jump/local?q=a",
+	} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			s, fakes := newTestServer(t, testConfigYAML)
+			var log strings.Builder
+			s.log = slog.New(slog.NewTextHandler(&log, nil))
+			s.catalog = newCatalogCache(s.log)
+			f := fakes["local"]
+			f.PingFn = func(context.Context) error { return failure }
+			f.CatalogFn = func(context.Context, int, string) (*registry.CatalogPage, error) { return nil, failure }
+			f.TagsFn = func(context.Context, string, int, string) (*registry.TagPage, error) { return nil, failure }
+			f.SummaryFn = func(_ context.Context, _, tag string) *registry.TagSummary {
+				return &registry.TagSummary{Name: tag, Err: failure}
+			}
+			f.ImageFn = func(context.Context, string, string, bool) (*registry.Image, error) { return nil, failure }
+
+			html := body(t, get(t, s, path))
+			assertNotContains(t, html, internal, path)
+			assertContains(t, html, "could not be reached", path)
+			assertContains(t, log.String(), internal, "the log")
+		})
+	}
+}
+
+func TestRepoRowWithAnUnreadableTagHidesTheAddress(t *testing.T) {
+	t.Parallel()
+
+	s, fakes := newTestServer(t, testConfigYAML)
+	fakes["local"].TagList["app"] = []string{"1.0"}
+	fakes["local"].SummaryFn = func(_ context.Context, _, tag string) *registry.TagSummary {
+		return &registry.TagSummary{Name: tag, Err: errors.New("registry: reading http://registry.internal/x: cut")}
+	}
+	html := body(t, get(t, s, "/x/reporow/local/app"))
+	assertContains(t, html, "unreadable", "the catalog row")
+	assertNotContains(t, html, "registry.internal", "the catalog row")
 }
 
 // --- delete -----------------------------------------------------------------
@@ -1084,7 +1146,7 @@ func TestDeleteEndpoint(t *testing.T) {
 		assertStatus(t, rec, http.StatusBadGateway)
 		html := body(t, rec)
 		assertContains(t, html, "Delete failed", "the failure page")
-		assertContains(t, html, "Deletion is not enabled for this registry.", "the failure page")
+		assertContains(t, html, "REGISTRY_STORAGE_DELETE_ENABLED=true", "the failure page")
 	})
 
 	t.Run("deleting invalidates the catalog cache", func(t *testing.T) {

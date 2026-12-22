@@ -4,12 +4,15 @@ package server
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
+	"net"
 	"net/http"
 	neturl "net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -337,6 +340,8 @@ type repoRowFull struct {
 	Sum    *registry.TagSummary
 	Strip  *stripView
 	Err    string
+	// SumErr says why Latest could not be read; the tag count still stands.
+	SumErr string
 }
 
 // handleRepoRow resolves the details of one catalog row: the tag count, the
@@ -360,7 +365,7 @@ func (s *Server) handleRepoRow(w http.ResponseWriter, r *http.Request) {
 
 	tags, err := client.Tags(r.Context(), repo, tagCountLimit, "")
 	if err != nil {
-		row.Err = friendlyError(err)
+		row.Err = s.explain(r, reg, err)
 		s.renderPartial(w, r, "repo_row", row)
 		return
 	}
@@ -375,7 +380,10 @@ func (s *Server) handleRepoRow(w http.ResponseWriter, r *http.Request) {
 	}
 	row.Extra = len(tags.Tags) - 1
 	row.Sum = client.TagSummary(r.Context(), repo, row.Latest)
-	if row.Sum.Err == "" && row.Sum.Digest != "" {
+	if row.Sum.Err != nil {
+		row.SumErr = s.explain(r, reg, row.Sum.Err)
+	}
+	if row.Sum.Err == nil && row.Sum.Digest != "" {
 		if img, err := client.Image(r.Context(), repo, row.Sum.Digest, true); err == nil {
 			row.Strip = stripFromLayers(imageLayers(img))
 		}
@@ -393,6 +401,8 @@ type tagRowView struct {
 	Kind  string
 	Sum   *registry.TagSummary
 	Strip *stripView
+	// Err says why the tag could not be read; the row is still shown.
+	Err string
 }
 
 type repoPage struct {
@@ -437,7 +447,7 @@ func (s *Server) handleRepository(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("%q does not exist on %s, or every tag has been removed.", repo, reg.Name))
 			return
 		}
-		page.Err = friendlyError(err)
+		page.Err = s.explain(r, reg, err)
 		s.render(w, r, "repository", page)
 		return
 	}
@@ -456,7 +466,7 @@ func (s *Server) handleTagRows(w http.ResponseWriter, r *http.Request) {
 
 	tags, err := client.Tags(r.Context(), repo, s.cfg.UI.TagPageSize, r.URL.Query().Get("last"))
 	if err != nil {
-		http.Error(w, friendlyError(err), http.StatusBadGateway)
+		http.Error(w, s.explain(r, reg, err), http.StatusBadGateway)
 		return
 	}
 	page := &repoPage{Repo: repo}
@@ -518,9 +528,12 @@ func (s *Server) handleTagRow(w http.ResponseWriter, r *http.Request) {
 		Href: fmt.Sprintf("%s/r/%s/image/%s?ref=%s", s.cfg.Server.BasePath, reg.ID, repo, urlQueryEscape(tag)),
 		Sum:  sum,
 	}
+	if sum.Err != nil {
+		view.Err = s.explain(r, reg, sum.Err)
+	}
 	// The summary already pulled this manifest into the cache under its
 	// digest, so resolving the layers here costs no extra round trip.
-	if sum.Err == "" && sum.Digest != "" {
+	if sum.Err == nil && sum.Digest != "" {
 		if img, err := client.Image(r.Context(), repo, sum.Digest, true); err == nil {
 			view.Strip = stripFromLayers(imageLayers(img))
 		}
@@ -604,7 +617,7 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 			s.renderError(w, r, reg, http.StatusUnsupportedMediaType, "Unsupported manifest",
 				"This image uses the legacy Docker schema 1 manifest format, which this UI does not read. Re-push it with a current build tool.")
 		default:
-			s.renderError(w, r, reg, http.StatusBadGateway, "Cannot read this image", friendlyError(err))
+			s.renderError(w, r, reg, http.StatusBadGateway, "Cannot read this image", s.explain(r, reg, err))
 		}
 		return
 	}
@@ -824,7 +837,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := client.DeleteManifest(r.Context(), repo, digest); err != nil {
-		s.renderError(w, r, reg, http.StatusBadGateway, "Delete failed", friendlyError(err))
+		s.renderError(w, r, reg, http.StatusBadGateway, "Delete failed", s.explain(r, reg, err))
 		return
 	}
 	s.catalog.Invalidate(reg.ID)
@@ -844,7 +857,7 @@ func (s *Server) handleRegistryHealth(w http.ResponseWriter, r *http.Request) {
 	st, cached := s.health.get(reg.ID)
 	if !cached {
 		if err := client.Ping(r.Context()); err != nil {
-			st = healthState{State: "down", Message: friendlyError(err)}
+			st = healthState{State: "down", Message: s.explain(r, reg, err)}
 		} else {
 			st = healthState{State: "ok", Message: "Reachable"}
 		}
@@ -1019,9 +1032,29 @@ func catalogError(err error, source string) (title, msg string) {
 	}
 }
 
+// explain is friendlyError for a failure met while serving r. The page leaves
+// out addresses and causes, so the whole error goes to the log — except for a
+// 404, which is an answer, and for a visitor who left.
+func (s *Server) explain(r *http.Request, reg config.Registry, err error) string {
+	if r.Context().Err() == nil && !errors.Is(err, registry.ErrNotFound) {
+		s.log.Warn("registry request failed", "registry", reg.ID, "path", r.URL.Path, "err", err)
+	}
+	return friendlyError(err)
+}
+
+// address matches a URL inside an error message.
+var address = regexp.MustCompile(`https?://[^\s"]*[^\s":,.]`)
+
 // friendlyError turns a client error into something an operator can act on,
 // without leaking credentials or internal URLs.
 func friendlyError(err error) string {
+	var (
+		status  *registry.StatusError
+		timeout net.Error
+		dns     *net.DNSError
+		cert    *tls.CertificateVerificationError
+		request *neturl.Error
+	)
 	switch {
 	case err == nil:
 		return ""
@@ -1030,9 +1063,24 @@ func friendlyError(err error) string {
 	case errors.Is(err, registry.ErrNotFound):
 		return "The registry returned 404 for this request."
 	case errors.Is(err, registry.ErrDeleteDenied):
-		return "Deletion is not enabled for this registry."
+		// Only reached with delete_enabled set here, so it is the registry's 405.
+		return "Deletion is disabled on the registry itself. Distribution needs REGISTRY_STORAGE_DELETE_ENABLED=true and a restart."
+	case errors.As(err, &status):
+		msg := fmt.Sprintf("The server answered %d %s", status.StatusCode, http.StatusText(status.StatusCode))
+		if status.Message != "" {
+			msg += ": " + address.ReplaceAllString(strings.TrimSuffix(status.Message, "."), "(address hidden)")
+		}
+		return msg + "."
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "The registry did not answer in time."
+	case errors.As(err, &dns):
+		return "The registry's host name could not be resolved."
+	case errors.As(err, &cert):
+		return "The registry's TLS certificate could not be verified."
+	case errors.As(err, &request):
+		return "The registry could not be reached."
 	default:
-		return err.Error()
+		return address.ReplaceAllString(err.Error(), "(address hidden)")
 	}
 }
 

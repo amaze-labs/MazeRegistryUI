@@ -665,7 +665,7 @@ func (c *client) TagSummary(ctx context.Context, repo, tag string) *TagSummary {
 	// sharing base layers stays cheap after the first row.
 	img, err := c.Image(ctx, repo, tag, true)
 	if err != nil {
-		summary.Err = err.Error()
+		summary.Err = err
 		return summary
 	}
 

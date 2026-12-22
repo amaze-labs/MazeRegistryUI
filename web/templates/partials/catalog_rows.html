@@ -77,8 +77,8 @@
   <span class="c c--strip"><span class="dash">—</span></span><span class="c c--size dash">—</span><span class="c c--count">0</span><span class="c c--plat dash">—</span><span class="c c--when dash">—</span>
   {{- else}}
   <span class="c c--tag"><span class="tagchip">{{.Latest}}</span>{{if gt .Extra 0}}<span class="plus">+{{.Extra}}</span>{{end}}</span>
-  {{- if .Sum.Err}}
-  <span class="c c--strip"><span class="chip chip--err" title="{{.Sum.Err}}">unreadable</span></span><span class="c c--size dash">—</span>
+  {{- if .SumErr}}
+  <span class="c c--strip"><span class="chip chip--err" title="{{.SumErr}}">unreadable</span></span><span class="c c--size dash">—</span>
   {{- else}}
   <span class="c c--strip">{{template "strip" .Strip}}</span>
   <span class="c c--size" data-label="Size">{{bytes .Sum.Size}}</span>

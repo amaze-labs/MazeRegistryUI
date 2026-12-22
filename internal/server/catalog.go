@@ -119,6 +119,7 @@ func (c *catalogCache) List(ctx context.Context, id string, client registry.Clie
 				"registry", id, "err", err, "retry_in", wait)
 			return e.repos, nil
 		}
+		c.log.Warn("catalog listing failed", "registry", id, "err", err, "retry_in", ttl)
 		e.at, e.err, e.repos = now, err, nil
 		return nil, err
 	}

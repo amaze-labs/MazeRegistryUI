@@ -149,7 +149,7 @@ type TagSummary struct {
 	Platforms []Platform
 	IsIndex   bool
 	// Err is set when this tag could not be inspected; the row is still shown.
-	Err string
+	Err error
 }
 
 // Client talks to a single registry.
