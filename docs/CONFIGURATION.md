@@ -540,9 +540,9 @@ Per registry, on every outbound request:
 
 Tokens are cached per `(realm, service, scope)` for their advertised
 `expires_in`, minus a ten-second safety margin, defaulting to 60 seconds when
-the registry omits it. Token fetches are serialised: when a page of tags fans
-out into dozens of parallel manifest requests that all hit the same `401`, one
-token request is made, not dozens.
+the registry omits it. When a page of tags fans out into dozens of parallel
+manifest requests that all hit the same `401`, one token request is made for
+all of them, not dozens; different scopes are requested in parallel.
 
 Two details worth knowing:
 

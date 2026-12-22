@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,9 @@ const (
 	// defaultTokenLifetime is the fallback the Distribution token spec
 	// prescribes when the response omits expires_in.
 	defaultTokenLifetime = 60 * time.Second
+	// maxTokenLifetime caps an advertised lifetime, so an absurd one neither
+	// overflows a duration nor keeps a token for good.
+	maxTokenLifetime = 24 * time.Hour
 	// maxTokenEntries bounds the token cache; one entry per scope in use.
 	maxTokenEntries = 256
 )
@@ -194,6 +198,19 @@ func isTokenChar(b byte) bool {
 type tokenCache struct {
 	mu     sync.Mutex
 	tokens map[string]cachedToken
+	// calls holds the token request in progress for each key.
+	calls map[string]*tokenCall
+}
+
+// tokenCall is one token request that others may be waiting for. The fields
+// below done are written before it is closed and only read after.
+type tokenCall struct {
+	done  chan struct{}
+	value string
+	err   error
+	// abandoned is set when the request failed because its caller left, which
+	// says nothing to whoever was waiting for it.
+	abandoned bool
 }
 
 type cachedToken struct {
@@ -202,35 +219,61 @@ type cachedToken struct {
 }
 
 func newTokenCache() *tokenCache {
-	return &tokenCache{tokens: make(map[string]cachedToken)}
+	return &tokenCache{tokens: make(map[string]cachedToken), calls: make(map[string]*tokenCall)}
 }
 
 // token returns a valid bearer token for the challenge, fetching one if the
 // cached token is missing or stale.
 //
-// The mutex is deliberately held across the network call. A page of tags
-// fanning out into dozens of parallel manifest requests will hit the same 401
-// at the same moment; serialising here turns that into one token request
-// instead of one per goroutine, which is what registries rate-limit on.
+// A page of tags fanning out into dozens of parallel manifest requests will hit
+// the same 401 at the same moment; the first one asks for the token and the
+// others wait for its answer, which is one token request instead of one per
+// goroutine — what registries rate-limit on. Other keys are not held up: a
+// catalog page needs one token per repository.
 func (t *tokenCache) token(ctx context.Context, c *client, ch authChallenge) (string, error) {
 	key := ch.param("realm") + "\x00" + ch.param("service") + "\x00" + ch.param("scope")
 
+	for {
+		t.mu.Lock()
+		if tok, ok := t.tokens[key]; ok && time.Now().Before(tok.expires) {
+			t.mu.Unlock()
+			return tok.value, nil
+		}
+		call, busy := t.calls[key]
+		if !busy {
+			call = &tokenCall{done: make(chan struct{})}
+			t.calls[key] = call
+			t.mu.Unlock()
+			t.fetch(ctx, c, ch, key, call)
+			return call.value, call.err
+		}
+		t.mu.Unlock()
+
+		select {
+		case <-call.done:
+			if !call.abandoned {
+				return call.value, call.err
+			}
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+}
+
+// fetch runs the token request behind call and publishes its result.
+func (t *tokenCache) fetch(ctx context.Context, c *client, ch authChallenge, key string, call *tokenCall) {
+	value, lifetime, err := c.requestToken(ctx, ch)
+
 	t.mu.Lock()
 	defer t.mu.Unlock()
-
-	if tok, ok := t.tokens[key]; ok && time.Now().Before(tok.expires) {
-		return tok.value, nil
-	}
-
-	value, lifetime, err := c.requestToken(ctx, ch)
-	if err != nil {
-		return "", err
-	}
-	if lifetime > 0 {
+	call.value, call.err = value, err
+	call.abandoned = err != nil && ctx.Err() != nil
+	if err == nil && lifetime > 0 {
 		t.pruneLocked()
 		t.tokens[key] = cachedToken{value: value, expires: time.Now().Add(lifetime)}
 	}
-	return value, nil
+	delete(t.calls, key)
+	close(call.done)
 }
 
 // pruneLocked keeps the token cache bounded. Tokens are short-lived, so
@@ -255,10 +298,28 @@ func (t *tokenCache) pruneLocked() {
 // spec says "token"; OAuth2-flavoured implementations say "access_token" and
 // some registries send both.
 type tokenResponse struct {
-	Token       string   `json:"token"`
-	AccessToken string   `json:"access_token"`
-	ExpiresIn   int64    `json:"expires_in"`
-	IssuedAt    flexTime `json:"issued_at"`
+	Token       string      `json:"token"`
+	AccessToken string      `json:"access_token"`
+	ExpiresIn   flexSeconds `json:"expires_in"`
+	IssuedAt    flexTime    `json:"issued_at"`
+}
+
+// flexSeconds decodes a number of seconds but never fails: some token services
+// send it as a string or a float. One that cannot be read degrades to zero,
+// which means "not given", rather than costing the token next to it.
+type flexSeconds time.Duration
+
+func (s *flexSeconds) UnmarshalJSON(b []byte) error {
+	*s = 0
+	n, err := strconv.ParseFloat(strings.Trim(string(b), `"`), 64)
+	switch {
+	case err != nil || !(n > 0): // also false for NaN
+	case n >= maxTokenLifetime.Seconds():
+		*s = flexSeconds(maxTokenLifetime)
+	default:
+		*s = flexSeconds(n * float64(time.Second))
+	}
+	return nil
 }
 
 // requestToken performs the token-service handshake described by the
@@ -342,7 +403,7 @@ func (c *client) requestToken(ctx context.Context, ch authChallenge) (string, ti
 		return "", 0, &authError{cause: fmt.Errorf("registry: token response from %s carried no token", sanitiseURL(endpoint))}
 	}
 
-	lifetime := time.Duration(doc.ExpiresIn) * time.Second
+	lifetime := time.Duration(doc.ExpiresIn)
 	if lifetime <= 0 {
 		lifetime = defaultTokenLifetime
 	}

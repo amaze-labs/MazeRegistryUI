@@ -5,6 +5,7 @@ package registry
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -399,6 +400,9 @@ func TestTokenResponseVariants(t *testing.T) {
 		{name: "token field", body: `{"token":"aaa"}`, wantToken: "aaa"},
 		{name: "access_token field", body: `{"access_token":"bbb"}`, wantToken: "bbb"},
 		{name: "token wins over access_token", body: `{"token":"aaa","access_token":"bbb"}`, wantToken: "aaa"},
+		{name: "expires_in as a string", body: `{"token":"aaa","expires_in":"300"}`, wantToken: "aaa"},
+		{name: "expires_in as a float", body: `{"token":"aaa","expires_in":300.0}`, wantToken: "aaa"},
+		{name: "unreadable expires_in", body: `{"token":"aaa","expires_in":"soon"}`, wantToken: "aaa"},
 		{name: "empty response", body: `{}`, wantErr: "carried no token"},
 		{name: "unparseable response", body: `not json`, wantErr: "decoding token response"},
 	}
@@ -671,4 +675,148 @@ func TestAuthErrorUnwrap(t *testing.T) {
 	if bare.Error() != ErrUnauthorized.Error() {
 		t.Errorf("causeless authError.Error() = %q, want %q", bare.Error(), ErrUnauthorized.Error())
 	}
+}
+
+func TestFlexSeconds(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]time.Duration{
+		`300`: 300 * time.Second, `"300"`: 300 * time.Second, `300.0`: 300 * time.Second,
+		`null`: 0, `""`: 0, `"soon"`: 0, `-5`: 0, `"NaN"`: 0, `{}`: 0,
+		`1e30`: maxTokenLifetime,
+	} {
+		var got flexSeconds
+		if err := json.Unmarshal([]byte(in), &got); err != nil {
+			t.Errorf("%s: %v, want it never to fail the decode", in, err)
+		}
+		if time.Duration(got) != want {
+			t.Errorf("%s = %v, want %v", in, time.Duration(got), want)
+		}
+	}
+}
+
+// gatedTokenServer issues "tok" for every scope, but answers scope "slow" only
+// once release is closed. entered reports each request's scope on arrival.
+func gatedTokenServer(t *testing.T) (srv *httptest.Server, entered chan string, release chan struct{}) {
+	t.Helper()
+	entered, release = make(chan string, 16), make(chan struct{})
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scope := r.URL.Query().Get("scope")
+		entered <- scope
+		if scope == "slow" {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		_, _ = w.Write([]byte(`{"token":"tok","expires_in":300}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, entered, release
+}
+
+func scopeChallenge(srv *httptest.Server, scope string) authChallenge {
+	return authChallenge{Scheme: "Bearer", Params: map[string]string{"realm": srv.URL, "scope": scope}}
+}
+
+func TestTokenRequestsForDifferentScopesDoNotQueue(t *testing.T) {
+	t.Parallel()
+
+	srv, entered, release := gatedTokenServer(t)
+	c := newTestClient(t, newFakeRegistry(t))
+
+	slow := make(chan error, 1)
+	go func() {
+		_, err := c.tokens.token(context.Background(), c, scopeChallenge(srv, "slow"))
+		slow <- err
+	}()
+	<-entered
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	fast := make(chan error, 1)
+	go func() {
+		_, err := c.tokens.token(ctx, c, scopeChallenge(srv, "fast"))
+		fast <- err
+	}()
+	select {
+	case err := <-fast:
+		if err != nil {
+			t.Errorf("the other scope failed: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("a scope waited for another scope's token request")
+	}
+	close(release)
+	if err := <-slow; err != nil {
+		t.Errorf("the slow scope failed: %v", err)
+	}
+}
+
+func TestTokenWaiterHonoursItsOwnContext(t *testing.T) {
+	t.Parallel()
+
+	srv, entered, release := gatedTokenServer(t)
+	c := newTestClient(t, newFakeRegistry(t))
+	slow := make(chan error, 1)
+	go func() {
+		_, err := c.tokens.token(context.Background(), c, scopeChallenge(srv, "slow"))
+		slow <- err
+	}()
+	<-entered
+
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := c.tokens.token(cancelledCtx(), c, scopeChallenge(srv, "slow"))
+		waiter <- err
+	}()
+	select {
+	case err := <-waiter:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the abandoned waiter returned %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("an abandoned request kept waiting for someone else's token")
+	}
+	close(release)
+	if err := <-slow; err != nil {
+		t.Errorf("the token request itself failed: %v", err)
+	}
+}
+
+// The request that fetches a token for everybody may be abandoned; whoever was
+// waiting for it must fetch the token instead of failing with it.
+func TestTokenWaiterSurvivesAnAbandonedFetch(t *testing.T) {
+	t.Parallel()
+
+	srv, entered, release := gatedTokenServer(t)
+	c := newTestClient(t, newFakeRegistry(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	leader := make(chan error, 1)
+	go func() {
+		_, err := c.tokens.token(ctx, c, scopeChallenge(srv, "slow"))
+		leader <- err
+	}()
+	<-entered
+
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := c.tokens.token(context.Background(), c, scopeChallenge(srv, "slow"))
+		waiter <- err
+	}()
+	cancel()
+	if err := <-leader; err == nil {
+		t.Error("the abandoned fetch succeeded")
+	}
+	close(release)
+	if err := <-waiter; err != nil {
+		t.Errorf("the waiter failed with the abandoned fetch: %v", err)
+	}
+}
+
+func cancelledCtx() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
 }

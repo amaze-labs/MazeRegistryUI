@@ -188,10 +188,11 @@ the per-owner skip rules — live in `catalogapi.go`, and their HTTP client
 ### The token cache — `internal/registry/auth.go`
 
 A third, small cache: bearer tokens keyed by `(realm, service, scope)`, held
-for their advertised lifetime minus ten seconds. Its mutex is deliberately held
-across the network call. When a page of tags fans out and every goroutine hits
-the same `401` in the same instant, serialising here turns dozens of token
-requests into one — and token endpoints are exactly what registries rate-limit.
+for their advertised lifetime minus ten seconds. When a page of tags fans out
+and every goroutine hits the same `401` in the same instant, the first one
+requests the token and the others wait for its answer (`tokenCall`): one token
+request instead of dozens — and token endpoints are exactly what registries
+rate-limit. Different scopes do not wait for each other.
 
 ### The health cache
 
