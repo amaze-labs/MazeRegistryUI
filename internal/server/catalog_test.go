@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -76,6 +77,40 @@ func TestWalkCatalogTerminatesOnAStuckCursor(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Fatalf("walkCatalog = %v, want each repository once although the page was served twice", got)
+	}
+}
+
+// Repeated names do not count towards the entry cap, so something else has to
+// end the walk when the cursor never settles.
+func TestWalkCatalogTerminatesOnACursorThatNeverSettles(t *testing.T) {
+	t.Parallel()
+
+	page := []registry.Repository{{Name: "a"}, {Name: "b"}}
+	for name, tc := range map[string]struct {
+		repos  []registry.Repository
+		cursor func(call int) string
+		want   int
+	}{
+		"two cursors in turn, same names":     {page, func(n int) string { return []string{"x", "y"}[n%2] }, 2},
+		"a new cursor each time, same names":  {page, strconv.Itoa, 2},
+		"two cursors in turn, empty pages":    {nil, func(n int) string { return []string{"x", "y"}[n%2] }, 0},
+		"a new cursor each time, empty pages": {nil, strconv.Itoa, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var calls int
+			f := newFakeClient()
+			f.CatalogFn = func(context.Context, int, string) (*registry.CatalogPage, error) {
+				if calls++; calls > maxCatalogEntries {
+					return nil, errors.New("the walker never stopped")
+				}
+				return &registry.CatalogPage{Repositories: tc.repos, NextLast: tc.cursor(calls)}, nil
+			}
+			got, err := walkCatalog(context.Background(), f, 2)
+			if err != nil || len(got) != tc.want {
+				t.Fatalf("walkCatalog = %v, %v after %d requests, want %d names", got, err, calls, tc.want)
+			}
+		})
 	}
 }
 

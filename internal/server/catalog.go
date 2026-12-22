@@ -187,6 +187,10 @@ func (c *catalogCache) Invalidate(id string) {
 // error or an answer that ignored the cursor (it starts with a name already
 // collected) — the walk then ends where it would have ended anyway. A probe
 // cut short because the caller left settles nothing, and is an error.
+//
+// The cursor comes from the registry, so it does not get to decide how long the
+// walk lasts: a cursor seen before, a page of nothing but known names, or
+// maxCatalogEntries pages end it too.
 func walkCatalog(ctx context.Context, client registry.Client, pageSize int) ([]string, error) {
 	if pageSize <= 0 {
 		pageSize = 100
@@ -194,10 +198,11 @@ func walkCatalog(ctx context.Context, client registry.Client, pageSize int) ([]s
 	var (
 		all     []string
 		seen    = make(map[string]bool)
+		cursors = make(map[string]bool)
 		last    string
 		probing bool
 	)
-	for {
+	for range maxCatalogEntries {
 		page, err := client.Catalog(ctx, pageSize, last)
 		if err != nil {
 			if probing && ctx.Err() == nil {
@@ -208,6 +213,7 @@ func walkCatalog(ctx context.Context, client registry.Client, pageSize int) ([]s
 		if probing && (len(page.Repositories) == 0 || seen[page.Repositories[0].Name]) {
 			return all, nil
 		}
+		known := len(all)
 		for _, r := range page.Repositories {
 			if seen[r.Name] {
 				continue // a registry that ignores the cursor repeats itself
@@ -218,8 +224,12 @@ func walkCatalog(ctx context.Context, client registry.Client, pageSize int) ([]s
 				return all, nil
 			}
 		}
+		if len(page.Repositories) > 0 && len(all) == known {
+			return all, nil
+		}
 		switch {
-		case page.NextLast != "" && page.NextLast != last:
+		case page.NextLast != "" && !cursors[page.NextLast]:
+			cursors[page.NextLast] = true
 			last, probing = page.NextLast, false
 		case page.NextLast == "" && len(page.Repositories) > 0 && len(page.Repositories) < pageSize:
 			last, probing = page.Repositories[len(page.Repositories)-1].Name, true
@@ -227,6 +237,7 @@ func walkCatalog(ctx context.Context, client registry.Client, pageSize int) ([]s
 			return all, nil
 		}
 	}
+	return all, nil
 }
 
 // pageSizeRejected reports a registry refusing the requested page size.
