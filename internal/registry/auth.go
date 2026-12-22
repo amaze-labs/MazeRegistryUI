@@ -361,15 +361,10 @@ func (c *client) requestToken(ctx context.Context, ch authChallenge) (string, ti
 	req.Header.Set("User-Agent", c.opts.UserAgent)
 	req.Header.Set("Accept", "application/json")
 
-	switch {
-	case c.opts.Auth.Username != "" || c.opts.Auth.Password != "":
-		req.SetBasicAuth(c.opts.Auth.Username, c.opts.Auth.Password)
-	case strings.EqualFold(c.opts.Auth.Type, "bearer") && c.opts.Auth.Token != "":
-		// Registries that issue personal access tokens (GHCR, Gitea) accept
-		// the same token on the token endpoint; anonymous would lose access to
-		// private repositories the token can see.
-		req.Header.Set("Authorization", "Bearer "+c.opts.Auth.Token)
-	}
+	// The token endpoint gets the same credentials as the registry. Registries
+	// that issue personal access tokens (GHCR, Gitea) accept the same token
+	// there; anonymous would lose access to private repositories it can see.
+	c.applyStaticAuth(req)
 
 	c.log.Debug("registry: requesting bearer token", "registry", c.opts.Name, "endpoint", sanitiseURL(endpoint))
 

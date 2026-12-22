@@ -95,7 +95,7 @@ slow or broken registry cannot affect the others.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `id` | string | slug of `name` | Stable identifier used in URLs (`/r/<id>/...`). Must be unique. Set it explicitly if you care about bookmarks surviving a rename. |
+| `id` | string | slug of `name` | Stable identifier used in URLs (`/r/<id>/...`). Must be unique, and made of letters, digits and `.` `_` `~` `-`, starting with a letter or a digit. Set it explicitly if you care about bookmarks surviving a rename. |
 | `name` | string | host of `url` | Display name in the picker and breadcrumbs. |
 | `url` | string | *(required)* | Registry root, scheme included, **without** the `/v2` suffix — e.g. `https://harbor.example.com`, not `https://harbor.example.com/v2`. Including it is rejected at startup. |
 | `description` | string | *(empty)* | One line under the name in the registry picker. |
@@ -104,7 +104,7 @@ slow or broken registry cannot affect the others.
 | `delete_enabled` | bool | `false` | Show the manifest delete action. The registry must *also* allow deletion — see [Deletion](#deletion). |
 | `timeout` | duration | `20s` | Per-request timeout for calls to this registry, and the response-header timeout on its transport. |
 | `cache_ttl` | duration | `60s` | How long tag-addressed data (tag lists, catalog listings, tag→manifest lookups) is reused. Digest-addressed content is immutable and always cached for one hour regardless of this value. |
-| `auth` | object | `{type: none}` | Credentials — see below. |
+| `auth` | object | *(empty)* | Credentials — see below. |
 | `catalog` | object | `{source: registry}` | Where the repository list comes from — see [`registries[].catalog`](#registriescatalog). |
 
 ### Why `id` matters
@@ -118,7 +118,7 @@ every bookmark. Setting `id` explicitly decouples the two.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `type` | string | `none` | `none`, `basic` or `bearer`. |
+| `type` | string | from the credentials | `none`, `basic` or `bearer`. Left out, it is `basic` with a username or password, `bearer` with a token, `none` without either; with both kinds it has to be set. `none` next to credentials is refused at startup. |
 | `username` | string | | Required when `type: basic`. |
 | `password` | string | | Password for `type: basic`. Prefer `password_env`. |
 | `password_env` | string | | Name of an environment variable holding the password. Takes precedence over `password`; the process refuses to start if the variable is unset. |
@@ -177,7 +177,9 @@ the list.
 Two mechanisms, both keeping credentials out of the file and out of git.
 
 **`${VAR}` expansion** runs over every scalar of the parsed document, so it
-works in any string field. Expanding after parsing rather than before means
+works in any field. An unquoted reference that becomes `true`, `false` or an
+integer can fill a boolean or numeric field (`delete_enabled:
+${ALLOW_DELETE:-false}`). Expanding after parsing rather than before means
 references inside comments are left alone, and a password containing a colon,
 a quote or a newline cannot corrupt the document it lands in:
 
@@ -535,8 +537,8 @@ Per registry, on every outbound request:
 3. **The token handshake** takes `realm`, `service` and `scope` from the
    challenge and issues a `GET` to the realm URL with `service` and one `scope`
    parameter per scope. Credentials are presented to the token service too:
-   basic auth when a username or password is configured, otherwise the static
-   bearer token when one is (which is what makes Gitea and GHCR PATs work).
+   the username and password with `type: basic`, the static bearer token with
+   `type: bearer` (which is what makes Gitea and GHCR PATs work).
    Without either, the request is anonymous, which is exactly right for a
    public registry that still requires a token.
 4. **The original request is retried exactly once** with the returned token. A
@@ -598,8 +600,8 @@ curl -i -u "$USER:$PASS" https://registry.example.com/v2/_catalog
 
 Then work through:
 
-- **`auth.type: none` against a registry that needs credentials.** The message
-  is the same either way; check the type is set.
+- **No credentials against a registry that needs them.** The message is the
+  same either way; check the `auth` block is there.
 - **A `*_env` variable that is set but empty.** The loader only rejects *unset*
   variables. An empty password is accepted and then refused by the registry.
 - **A Harbor robot account name mangled by `$` expansion** in a Compose file.

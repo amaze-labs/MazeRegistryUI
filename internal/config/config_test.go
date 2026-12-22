@@ -928,3 +928,88 @@ func TestValidateCatalog(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateID(t *testing.T) {
+	t.Parallel()
+
+	for id, ok := range map[string]bool{
+		"local": true, "Prod_1": true, "harbor.eu": true, "a-b~c": true,
+		"my/reg": false, "a?b": false, "my reg": false, "a#b": false, "..": false, "-x": false, "a%2f": false,
+	} {
+		_, err := Parse([]byte("registries:\n  - id: \"" + id + "\"\n    url: https://a.example.com\n"))
+		if ok && err != nil {
+			t.Errorf("id %q was refused: %v", id, err)
+		}
+		if !ok && (err == nil || !strings.Contains(err.Error(), "cannot be used in a URL")) {
+			t.Errorf("id %q: error = %v, want it refused: its pages would be a 404", id, err)
+		}
+	}
+}
+
+func TestAuthTypeIsInferredFromTheCredentials(t *testing.T) {
+	t.Setenv("MRUI_TEST_PW", "pw")
+	t.Setenv("MRUI_TEST_TOK", "tok")
+
+	tests := []struct {
+		name, auth, want, wantErr string
+	}{
+		{name: "username and password", auth: "{username: alice, password: pw}", want: "basic"},
+		{name: "username and password_env", auth: "{username: alice, password_env: MRUI_TEST_PW}", want: "basic"},
+		{name: "token", auth: "{token: tok}", want: "bearer"},
+		{name: "token_env", auth: "{token_env: MRUI_TEST_TOK}", want: "bearer"},
+		{name: "nothing", auth: "{}", want: "none"},
+		{name: "both kinds", auth: "{username: alice, token: tok}", wantErr: "auth.type is needed"},
+		{name: "an explicit none with credentials", auth: "{type: none, token: tok}", wantErr: "auth.type is none, but credentials are configured"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Parse([]byte("registries:\n  - name: r\n    url: https://a.example.com\n    auth: " + tc.auth + "\n"))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want one mentioning %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse failed: %v", err)
+			}
+			if got := cfg.Registries[0].Auth.Type; got != tc.want {
+				t.Fatalf("auth.type = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEnvExpansionInTypedFields(t *testing.T) {
+	t.Setenv("MRUI_TEST_BOOL", "true")
+	t.Setenv("MRUI_TEST_INT", "20")
+	t.Setenv("MRUI_TEST_DIGITS", "0123")
+
+	cfg, err := Parse([]byte(`
+server:
+  access_log: ${MRUI_TEST_BOOL}
+  read_timeout: ${MRUI_TEST_UNSET:-7s}
+ui:
+  tag_page_size: ${MRUI_TEST_INT}
+  title: ${MRUI_TEST_INT}
+  footer_note: ${MRUI_TEST_DIGITS}
+registries:
+  - name: r
+    url: https://a.example.com
+    delete_enabled: ${MRUI_TEST_UNSET:-false}
+    auth:
+      type: basic
+      username: ${MRUI_TEST_INT}
+      password: ${MRUI_TEST_BOOL}
+`))
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if !cfg.Server.AccessLog || cfg.Server.ReadTimeout != 7*time.Second || cfg.UI.TagPageSize != 20 || cfg.Registries[0].DeleteEnabled {
+		t.Errorf("typed fields = %v %v %v %v", cfg.Server.AccessLog, cfg.Server.ReadTimeout, cfg.UI.TagPageSize, cfg.Registries[0].DeleteEnabled)
+	}
+	// The same values in string fields must arrive untouched.
+	if a := cfg.Registries[0].Auth; a.Username != "20" || a.Password != "true" || cfg.UI.Title != "20" || cfg.UI.FooterNote != "0123" {
+		t.Errorf("string fields = %q %q %q %q", a.Username, a.Password, cfg.UI.Title, cfg.UI.FooterNote)
+	}
+}

@@ -606,6 +606,16 @@ func TestTokenRequestCarriesCredentials(t *testing.T) {
 			want: "Bearer pat-xyz",
 		},
 		{
+			name: "credentials that the type does not use stay here",
+			auth: AuthConfig{Type: "none", Username: "alice", Password: "pw", Token: "pat-xyz"},
+			want: "",
+		},
+		{
+			name: "a stray username does not displace the bearer token",
+			auth: AuthConfig{Type: "bearer", Username: "alice", Token: "pat-xyz"},
+			want: "Bearer pat-xyz",
+		},
+		{
 			name: "anonymous presents nothing",
 			auth: AuthConfig{},
 			want: "",

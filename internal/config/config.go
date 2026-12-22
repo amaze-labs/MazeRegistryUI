@@ -103,7 +103,8 @@ type Catalog struct {
 
 // Auth describes registry credentials.
 type Auth struct {
-	// Type is none, basic or bearer.
+	// Type is none, basic or bearer. Left out, it follows from the credentials
+	// given: a username or password means basic, a token means bearer.
 	Type     string `yaml:"type"`
 	Username string `yaml:"username"`
 	Password string `yaml:"password"`
@@ -125,6 +126,9 @@ const (
 )
 
 var idPattern = regexp.MustCompile(`[^a-z0-9]+`)
+
+// registryID is what an id may look like: it is a path segment of every URL.
+var registryID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~-]*$`)
 
 // githubLogin is the shape of a GitHub user or organization name.
 var githubLogin = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
@@ -193,6 +197,10 @@ func Parse(raw []byte) (*Config, error) {
 // envRef matches ${VAR} and ${VAR:-fallback}.
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
 
+// plainInt matches an integer written the ordinary way. A leading zero is left
+// out: that is a string of digits, not a number.
+var plainInt = regexp.MustCompile(`^-?(?:0|[1-9][0-9]{0,17})$`)
+
 // expandNode substitutes ${VAR} references in every scalar of the document, so
 // a secret can be injected into any field. Names of variables that are unset
 // and carry no fallback are collected rather than substituted as empty
@@ -202,11 +210,22 @@ func expandNode(n *yaml.Node, missing *[]string) {
 	if n.Kind == yaml.ScalarNode {
 		expanded := expandString(n.Value, missing)
 		if expanded != n.Value {
+			// A bare `${VAR}` that becomes true, false or an integer keeps that
+			// type, so it works in a boolean or numeric field. A string field
+			// takes such a scalar literally, so nothing is lost there.
+			n.Tag = "!!str"
+			if n.Style == 0 {
+				switch {
+				case expanded == "true" || expanded == "false":
+					n.Tag = "!!bool"
+				case plainInt.MatchString(expanded):
+					n.Tag = "!!int"
+				}
+			}
 			n.Value = expanded
 			// The original style may no longer be able to hold the value — an
 			// expanded secret can contain anything — so let the emitter pick.
 			n.Style = 0
-			n.Tag = "!!str"
 		}
 		return
 	}
@@ -281,7 +300,7 @@ func (c *Config) applyDefaults() {
 			r.ID = slug(r.Name)
 		}
 		if r.Auth.Type == "" {
-			r.Auth.Type = "none"
+			r.Auth.Type = r.Auth.inferType()
 		}
 		if r.Timeout == 0 {
 			r.Timeout = DefaultTimeout
@@ -297,6 +316,25 @@ func (c *Config) applyDefaults() {
 
 	if c.UI.DefaultRegistry == "" && len(c.Registries) > 0 {
 		c.UI.DefaultRegistry = c.Registries[0].ID
+	}
+}
+
+func (a Auth) hasBasic() bool  { return a.Username != "" || a.Password != "" || a.PasswordEnv != "" }
+func (a Auth) hasBearer() bool { return a.Token != "" || a.TokenEnv != "" }
+
+// inferType picks the type of an auth block that does not name one. With both
+// kinds of credentials it stays empty, which Validate reports: guessing would
+// send one of them where it was not meant to go.
+func (a Auth) inferType() string {
+	switch {
+	case a.hasBasic() && a.hasBearer():
+		return ""
+	case a.hasBasic():
+		return "basic"
+	case a.hasBearer():
+		return "bearer"
+	default:
+		return "none"
 	}
 }
 
@@ -354,6 +392,9 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s: duplicate id, ids must be unique", where))
 		}
 		seen[r.ID] = true
+		if r.ID != "" && !registryID.MatchString(r.ID) {
+			errs = append(errs, fmt.Errorf("%s: id cannot be used in a URL: use letters, digits and . _ ~ - (starting with a letter or a digit)", where))
+		}
 
 		if r.URL == "" {
 			errs = append(errs, fmt.Errorf("%s: url is required", where))
@@ -363,6 +404,11 @@ func (c *Config) Validate() error {
 
 		switch r.Auth.Type {
 		case "none":
+			if r.Auth.hasBasic() || r.Auth.hasBearer() {
+				errs = append(errs, fmt.Errorf("%s: auth.type is none, but credentials are configured: set it to basic or bearer, or remove them", where))
+			}
+		case "":
+			errs = append(errs, fmt.Errorf("%s: auth.type is needed when both a username or password and a token are configured", where))
 		case "basic":
 			if r.Auth.Username == "" {
 				errs = append(errs, fmt.Errorf("%s: auth.username is required for basic auth", where))
