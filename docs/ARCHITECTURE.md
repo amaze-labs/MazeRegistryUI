@@ -331,7 +331,8 @@ follows the selected tag, pull by tag or digest, the "= 1.9.0" marker on
 moving tags once their digests are known, layer bar hover, delete
 confirmation). htmx's own indicator stylesheet is switched off with the
 `htmx-config` meta tag: the CSP would block it, and `app.css` styles the
-indicator anyway.
+indicator anyway. So are its history snapshots: restoring one on Back would run
+`app.js` a second time, so Back reloads the page instead.
 Nothing is fetched from a CDN, which is what lets the whole thing run
 air-gapped and what makes the strict CSP below possible.
 

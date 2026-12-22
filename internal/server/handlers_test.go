@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	neturl "net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -1342,6 +1343,28 @@ func TestThemeReturnBackslashIsNotAnOpenRedirect(t *testing.T) {
 		if got := s.safeReturn(ret); got != "/r/local" {
 			t.Errorf("safeReturn(%q) = %q, want the fallback /r/local", ret, got)
 		}
+	}
+}
+
+// htmx would restore a snapshot of <body> on Back and run its scripts again,
+// registering every listener of app.js twice.
+func TestBackReloadsInsteadOfRestoringASnapshot(t *testing.T) {
+	t.Parallel()
+
+	s, _ := newTestServer(t, testConfigYAML)
+	m := regexp.MustCompile(`name="htmx-config" content='([^']*)'`).FindStringSubmatch(body(t, get(t, s, "/r/local")))
+	if m == nil {
+		t.Fatal("the page has no htmx-config")
+	}
+	var cfg struct {
+		HistoryCacheSize     *int `json:"historyCacheSize"`
+		RefreshOnHistoryMiss bool `json:"refreshOnHistoryMiss"`
+	}
+	if err := json.Unmarshal([]byte(m[1]), &cfg); err != nil {
+		t.Fatalf("htmx-config is not JSON: %v", err)
+	}
+	if cfg.HistoryCacheSize == nil || *cfg.HistoryCacheSize != 0 || !cfg.RefreshOnHistoryMiss {
+		t.Fatalf("htmx-config = %s, want no snapshots and a reload on Back", m[1])
 	}
 }
 

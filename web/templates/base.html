@@ -17,8 +17,9 @@
 <meta name="theme-color" content="#eef0ec" media="(prefers-color-scheme: light)">
 <meta name="apple-mobile-web-app-title" content="{{.UITitle}}">
 <!-- htmx would otherwise inject its own indicator <style>, which the CSP
-     (rightly) blocks; app.css styles the indicator instead. -->
-<meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
+     (rightly) blocks; app.css styles the indicator instead. Back reloads the
+     page: a restored snapshot would run app.js a second time. -->
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
 <script src="{{asset .BasePath "/static/theme.js"}}?v={{.Asset}}"></script>
 <noscript>
   <!-- Links and navigation work without scripting, but the lazily loaded
