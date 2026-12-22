@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -1846,6 +1847,46 @@ func TestBlobKeepsAuthorizationOnSameHostRedirect(t *testing.T) {
 	}
 }
 
+// Two hops on the storage host: net/http restores the first request's headers
+// on each of them, because the host name (only the port differs) looks safe.
+func TestBlobDropsAuthorizationOnEveryHopOfAForeignHost(t *testing.T) {
+	t.Parallel()
+
+	payload := []byte("stored elsewhere")
+	var mu sync.Mutex
+	got := map[string]string{}
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got[r.URL.Path] = r.Header.Get("Authorization")
+		mu.Unlock()
+		if r.URL.Path == "/one" {
+			http.Redirect(w, r, "/two", http.StatusTemporaryRedirect)
+			return
+		}
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(storage.Close)
+
+	f := newFakeRegistry(t)
+	dgst := digestOf(payload)
+	f.handle("/v2/app/blobs/"+dgst, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, storage.URL+"/one", http.StatusTemporaryRedirect)
+	})
+	c := newTestClient(t, f, func(o *Options) {
+		o.Auth = AuthConfig{Type: "basic", Username: "alice", Password: "s3cr3t"}
+	})
+	if _, err := c.Blob(context.Background(), "app", dgst, 1024); err != nil {
+		t.Fatalf("Blob failed: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, path := range []string{"/one", "/two"} {
+		if auth, hit := got[path]; !hit || auth != "" {
+			t.Errorf("%s: reached=%v Authorization=%q, want it reached without credentials", path, hit, auth)
+		}
+	}
+}
+
 func TestStripAuthOnHostChange(t *testing.T) {
 	t.Parallel()
 
@@ -1877,6 +1918,53 @@ func TestStripAuthOnHostChange(t *testing.T) {
 		}
 		if req.Header.Get("Authorization") == "" {
 			t.Fatal("Authorization was stripped on a same-host redirect")
+		}
+	})
+
+	t.Run("a later hop on the same foreign host strips again", func(t *testing.T) {
+		t.Parallel()
+		// net/http copies the first request's headers onto every hop.
+		req := mkReq("https://storage.example.com/two")
+		via := []*http.Request{mkReq("https://reg.example.com/v2/"), mkReq("https://storage.example.com/one")}
+		if err := stripAuthOnHostChange(req, via); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if req.Header.Get("Authorization") != "" {
+			t.Fatal("Authorization came back on the second hop of a foreign host")
+		}
+	})
+
+	t.Run("downgrade to http strips", func(t *testing.T) {
+		t.Parallel()
+		req := mkReq("http://reg.example.com/v2/")
+		if err := stripAuthOnHostChange(req, []*http.Request{mkReq("https://reg.example.com/v2/")}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if req.Header.Get("Authorization") != "" {
+			t.Fatal("Authorization survived a downgrade from https to http")
+		}
+	})
+
+	t.Run("upgrade to https keeps", func(t *testing.T) {
+		t.Parallel()
+		req := mkReq("https://reg.example.com/v2/")
+		if err := stripAuthOnHostChange(req, []*http.Request{mkReq("http://reg.example.com/v2/")}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if req.Header.Get("Authorization") == "" {
+			t.Fatal("Authorization was stripped on an upgrade to https of the same host")
+		}
+	})
+
+	t.Run("the API client strips on any later hop after a scheme change", func(t *testing.T) {
+		t.Parallel()
+		req := mkReq("http://api.example.com/two")
+		via := []*http.Request{mkReq("https://api.example.com/"), mkReq("http://api.example.com/one")}
+		if err := apiRedirect(req, via); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if req.Header.Get("Authorization") != "" {
+			t.Fatal("Authorization came back on the second hop after a scheme change")
 		}
 	})
 

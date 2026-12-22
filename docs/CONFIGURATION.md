@@ -546,7 +546,8 @@ token request is made, not dozens.
 
 Two details worth knowing:
 
-- `Authorization` is stripped when a redirect crosses to a different host.
+- `Authorization` is stripped when a redirect crosses to a different host or
+  downgrades from https to http.
   Registries routinely redirect blob downloads to object storage, and a
   registry credential does not belong in a request to S3.
 - Credentials are never sent to the browser and never appear in logs or error

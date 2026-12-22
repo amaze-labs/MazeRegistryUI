@@ -227,15 +227,35 @@ func normaliseBaseURL(raw string) (string, error) {
 // stripAuthOnHostChange keeps credentials from following a redirect to another
 // host. Registries commonly redirect blob downloads to object storage, where a
 // registry Authorization header is at best useless and at worst a credential
-// handed to a third party.
+// handed to a third party. A downgrade from https strips it too: the host is the
+// same, but anyone on the path could read it.
 func stripAuthOnHostChange(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("registry: stopped after 10 redirects")
 	}
-	if len(via) > 0 && req.URL.Host != via[len(via)-1].URL.Host {
+	stripAuthAfter(req, via, func(first, hop *url.URL) bool {
+		return hop.Host != first.Host || (first.Scheme == "https" && hop.Scheme != "https")
+	})
+	return nil
+}
+
+// stripAuthAfter drops the Authorization header once any hop of a redirect
+// chain has left the first request's origin, as told by left. Comparing with
+// the previous hop alone is not enough: net/http copies the first request's
+// headers onto every hop whose host name it considers safe (another port, a
+// subdomain), so the second request to a foreign host would get them back.
+func stripAuthAfter(req *http.Request, via []*http.Request, left func(first, hop *url.URL) bool) {
+	if len(via) == 0 {
+		return
+	}
+	first := via[0].URL
+	gone := left(first, req.URL)
+	for _, hop := range via[1:] {
+		gone = gone || left(first, hop.URL)
+	}
+	if gone {
 		req.Header.Del("Authorization")
 	}
-	return nil
 }
 
 // apiRedirect is the redirect policy of the catalog-source API client. Only a
@@ -247,9 +267,7 @@ func apiRedirect(req *http.Request, via []*http.Request) error {
 	if req.Method != http.MethodGet {
 		return http.ErrUseLastResponse
 	}
-	if len(via) > 0 && req.URL.Scheme != via[len(via)-1].URL.Scheme {
-		req.Header.Del("Authorization")
-	}
+	stripAuthAfter(req, via, func(first, hop *url.URL) bool { return hop.Scheme != first.Scheme })
 	return stripAuthOnHostChange(req, via)
 }
 
